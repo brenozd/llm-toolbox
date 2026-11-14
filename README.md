@@ -68,6 +68,7 @@ Local checkouts, manual skill symlinks, Gemini CLI, Cursor, Codex CLI, and the J
 | --- | --- |
 | [`skills/code-tutor`](skills/code-tutor/) | Programming tutor that reviews your real code (git diff) on language, domain and project layers; gives the smallest useful hint and the why, never edits files. The Pi extension `/tutor` adds a toggle, an edit/write block and an auto-review watcher. |
 | [`skills/distrobox`](skills/distrobox/) | Persistent per-project distrobox container (Ubuntu 24.04, systemd) to build and test code isolated from the host. |
+| [`skills/freecad-part`](skills/freecad-part/) | Models a 3D-printable (FDM) part in FreeCAD: interview, spec in mm, `p_`/`d_` spreadsheets with aliases, PartDesign, then lint (names, spreadsheets, units, fillet) and 3MF export. |
 | [`skills/grilling`](skills/grilling/) | Relentless decision-tree interview, one round of questions at a time, each with a recommended answer, to stress-test a plan; adapted from mattpocock/skills. |
 | [`skills/guided-build`](skills/guided-build/) | Goal-first, checkpoint-driven build: interviews you for the real goal, researches the web, plans in buckets, stress-tests the plan with experts and an adversarial review, then verifies each bucket. |
 | [`skills/icon-search`](skills/icon-search/) | Search SVG icons by keyword with licenses (Iconify, OpenIconLibrary, Flaticon). |
