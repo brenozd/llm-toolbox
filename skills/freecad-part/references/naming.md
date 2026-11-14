@@ -24,10 +24,11 @@ Palavras em inglês; o texto desta reference está em português. Placeholders (
 
 Precedente real de normalização no acervo: `luva_de_terminal_3-4in_x_3in_x_115mm` (hífen, começa com `l`) e `Luminária` (acento) não sobrevivem como `Name` sem higienizar `[W-NAME]`.
 
-## Os 7 tipos
+## Os 8 tipos
 
 | Código | Significado | Classe FreeCAD típica | Exemplo de Label |
 |---|---|---|---|
+| `bdy` | corpo do PartDesign (container do sólido) | `PartDesign::Body` | `case_lid_bdy` |
 | `sk` | sketch | `Sketcher::SketchObject` | `case_wall_sk` |
 | `pad` | feature aditiva de sólido | `PartDesign::Pad`, `::Revolution`, `::AdditivePipe` | `case_lid_pad` |
 | `pkt` | feature subtrativa de sólido | `PartDesign::Pocket`, `::Hole`, `::Groove` | `case_port_pkt` |
@@ -37,6 +38,7 @@ Precedente real de normalização no acervo: `luva_de_terminal_3-4in_x_3in_x_115
 | `dp` | datum plane / linha / ponto de referência | `Part::DatumPlane`, `PartDesign::Plane` | `dp_bed_ref` |
 
 - `fil` ≠ `chm`: no acervo há 30 `PartDesign::Fillet` e 14 `PartDesign::Chamfer` `[ACERVO]`. Um código só faz o label mentir.
+- `bdy` existe porque todo `PartDesign::Body` precisa de label próprio: sem o tipo, o Body cai em "tipo desconhecido" e o L01 emite um **WARN permanente** em toda peça "1 Body por peça". Label do Body é `<peca>_<funcao>_bdy` (`grip_body_bdy`); o Body não tem geometria, o `pad`/`pkt` dentro dele tem.
 - **Fora da lista v0.1** (`Mirrored`, `MultiTransform`, `PolarPattern`, `Part::Feature`, `App::Link`, `BaseFeature`) → L01 WARN, nunca FAIL.
 - Não existe tipo de planilha: planilha é prefixo (`p_`/`d_`), nunca `<peca>_<funcao>_sp`.
 

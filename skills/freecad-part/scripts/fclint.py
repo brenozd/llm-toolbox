@@ -37,8 +37,19 @@ TYPE_BY_CLASS = {
     "Part::DatumPlane": "dp",
     "PartDesign::Plane": "dp",
 }
+# L01 — 0.2: PartDesign::Body tem tipo próprio (`bdy`). `body` continua aceito: o
+# acervo 0.1 rotulou Body de `<peca>_body` e renomear não é pré-requisito de lint.
+BODY_CLASS = "PartDesign::Body"
+ACCEPTED_LEXEMES = {"bdy": ("bdy", "body")}
 # Filhos do Origin e containers: nunca nomeados pelo usuário, ignorados por L01.
 SKIP_CLASSES = {"App::Origin", "App::Line", "App::Plane", "App::Point"}
+# L08 — plano/eixo/ponto de origem ou datum: `sub` vazio aponta o próprio datum,
+# não uma face/aresta/vértice gerado (era o WARN em 100% dos sketches da origem).
+DATUM_CLASSES = {
+    "App::Origin", "App::Plane", "App::Line", "App::Point",
+    "Part::DatumPlane", "Part::DatumLine", "Part::DatumPoint",
+    "PartDesign::Plane", "PartDesign::Line", "PartDesign::Point",
+}
 LEXEME = re.compile(r"^[a-z][a-z0-9_]*$")
 SHEET_LABEL = re.compile(r"^[pd]_[a-z0-9_]+$")
 
@@ -121,12 +132,12 @@ def l01(doc):
                 out.append(finding("L01", "WARN", label,
                                    f"label de planilha '{label}' não é p_<comp>/d_<comp>/p_general"))
             continue
-        want = TYPE_BY_CLASS.get(cls)
-        sev = "FAIL" if want else "WARN"  # classe fora da lista → WARN
+        want = TYPE_BY_CLASS.get(cls) or ("bdy" if cls == BODY_CLASS else None)
+        sev = "FAIL" if cls in TYPE_BY_CLASS else "WARN"  # Body e classe fora da lista 0.1
         if not LEXEME.match(label):
             out.append(finding("L01", sev, label,
                                f"label '{label}' fora de [a-z][a-z0-9_]* (classe {cls})"))
-        elif want and want not in label.split("_"):
+        elif want and not set(label.split("_")) & set(ACCEPTED_LEXEMES.get(want, (want,))):
             out.append(finding("L01", sev, label,
                                f"label '{label}' sem o lexema de tipo '{want}' (classe {cls})"))
     seen = {}
@@ -221,6 +232,9 @@ def l08(doc):
     for o in doc["objects"]:
         for obj, sub in o["attach"]:
             norm = re.sub(r"\d+$", "", sub.replace("#", "").rstrip("."))
+            target = doc["by_name"].get(obj)
+            if norm in ("", "Point") and target and target["type"] in DATUM_CLASSES:
+                continue  # plano/eixo/ponto da origem: sub vazio é o próprio datum
             if norm in ("", "Face", "Edge", "Vertex", "Point"):
                 out.append(finding("L08", "WARN", o["label"],
                                    f"anexado a '{obj}' sub='{sub}' (geometria gerada) — usar plano da origem"))
@@ -286,9 +300,10 @@ def lint_doc(doc, orphans=False):
 
 # ---------------------------------------------------------------- geom
 
-def run_fcgeom(fcstd, pairs=()):
+def run_fcgeom(fcstd, pairs=""):
     """Roda fc.sh scripts/fcgeom.py <fcstd> --out <json em $HOME> e devolve os findings.
 
+    `pairs` é o spec cru do `--pairs` (`a:b,c:d~5`): a tolerância `~N` é do fcgeom.
     Sem geometria (sem FreeCAD no host, fc.sh exit 2) não há finding: só a
     mensagem no stderr — o `G*` não verificado não vira regra inventada.
     """
@@ -300,7 +315,7 @@ def run_fcgeom(fcstd, pairs=()):
     out = os.path.join(out_dir, tag + ".geom.json")
     cmd = ["sh", os.path.join(here, "fc.sh"), os.path.join(here, "fcgeom.py"), fcstd, "--out", out]
     if pairs:
-        cmd += ["--pairs", ",".join(":".join(p) for p in pairs)]
+        cmd += ["--pairs", pairs]
     try:
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         with open(out, "r", encoding="utf-8") as fh:
@@ -381,7 +396,8 @@ def main(argv=None):
     ap.add_argument("--update-baseline", action="store_true", help="grava o baseline atual (exige --baseline)")
     ap.add_argument("--geom", action="store_true", help="soma achados de fcgeom.py via fc.sh")
     ap.add_argument("--pairs", metavar="A:B,...", default=None,
-                    help="com --geom: pares de Labels que o G02 verifica (tabela de Interfaces)")
+                    help="com --geom: pares de Labels do G02 (`a:b` não pode interferir; "
+                         "`a:b~N` tolera até N mm³ de interferência intencional)")
     ap.add_argument("--orphans", action="store_true", help="liga L04 (alias órfão, WARN)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
@@ -396,7 +412,6 @@ def main(argv=None):
     if args.update_baseline and not args.baseline:
         print("erro: --update-baseline exige --baseline FILE (nunca gravar no CWD)", file=sys.stderr)
         return 2
-    pairs = [tuple(p.split(":", 1)) for p in (args.pairs or "").split(",") if ":" in p]
 
     results = []
     for path in expand(args.paths):
@@ -407,7 +422,7 @@ def main(argv=None):
             return 2
         findings = lint_doc(doc, orphans=args.orphans)
         if args.geom:
-            findings.extend(run_fcgeom(path, pairs))
+            findings.extend(run_fcgeom(path, args.pairs or ""))
         results.append((path, findings))
 
     if args.update_baseline:
@@ -440,6 +455,10 @@ def main(argv=None):
             for f in shown:
                 print(f"  {f['severity']:4} {f['rule']:5} {f['object']}: {f['msg']}")
         print(f"{len(fails)} FAIL, {len(warns)} WARN ({len(base)} no baseline)")
+        if warns and not args.baseline:
+            # M3: WARN sem baseline é ruído recorrente; ensina o ratchet, não decide por ele
+            print("  dica: congele estes WARN (só regressão nova bloqueia) com "
+                  "--baseline <dir>/<peca>.lint-baseline.json --update-baseline")
     return 1 if fails else 0
 
 

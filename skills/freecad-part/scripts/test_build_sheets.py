@@ -62,6 +62,39 @@ class BuildSheets(unittest.TestCase):
         self.assertIn("ja existe", r.stderr)
         self.assertEqual(self.out.read_bytes(), b"modelo da fase 4")
 
+    def test_update_acrescenta_planilhas_sem_recriar(self):
+        # migracao de projeto existente: abre o que ja existe, grava em OUTRO arquivo
+        r = self.run_fc("--version")
+        if r.returncode != 0:
+            self.skipTest("sem FreeCAD neste host: " + r.stderr.strip().splitlines()[0])
+        r = self.run_fc(str(BUILD), "--pass", str(self.out))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        antes = self.out.read_bytes()
+        novo = self.out.parent / "peca_sheets.FCStd"
+        r = self.run_fc(str(BUILD), "--update", str(self.out))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(novo.exists(), r.stdout)
+        self.assertEqual(self.out.read_bytes(), antes, "o original nao pode ser tocado")
+
+        lint = subprocess.run(
+            [sys.executable, str(LINT), str(novo)], capture_output=True, text=True
+        )
+        self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+        for regra in ("L01", "L02", "L05", "L09", "L10"):
+            self.assertNotIn(regra, lint.stdout, lint.stdout)
+
+    def test_update_recusa_sobrescrever_o_original(self):
+        r = self.run_fc("--version")
+        if r.returncode != 0:
+            self.skipTest("sem FreeCAD neste host: " + r.stderr.strip().splitlines()[0])
+        r = self.run_fc(str(BUILD), "--pass", str(self.out))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        antes = self.out.read_bytes()
+        r = self.run_fc(str(BUILD), "--update", str(self.out), "--out", str(self.out))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("nunca sobrescreve o original", r.stderr)
+        self.assertEqual(self.out.read_bytes(), antes)
+
 
 if __name__ == "__main__":
     unittest.main()

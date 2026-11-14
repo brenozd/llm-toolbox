@@ -32,6 +32,8 @@ Um `.FCStd` por peça, com os `Std Part`/`Body` dela dentro — é o layout que 
 | Std Part | container de montagem/organização | um objeto pertence a um único Part; não modela `[W-STD]` |
 
 - **1 Body por peça**, e o Body tem de ser um sólido contíguo. Peça que só se toca por parafuso/cola não é um Body: são dois Bodies num `Std Part`.
+- Todo `PartDesign::Body` leva `Label` com tipo **`bdy`** (`grip_body_bdy` → `naming.md`): sem isso o L01 acusa tipo desconhecido em toda peça "1 Body".
+- Projeto de 2 peças = **1 `Std Part` + 2 Bodies + 1 `spec.md` + 2 `.3mf`** (um por Body, `export_3mf.py --piece <Label>`) + 1 lint. A spec é uma só: a tabela de Interfaces separa o que não pode se cruzar (G02) do que se interpenetra por projeto.
 - **Não** existe regra "1 Body por documento": documento multi-peça com vários `Std Part` é correto (é o formato do acervo). Foi por isso que a regra de lint "mais de 1 Body por peça" saiu da v0.1 — não tem definição operacional estática.
 - Não misturar Part (CSG) com PartDesign no mesmo Body: "It is also typically recommended that new users not mix them" `[W-FEAT]`.
 
@@ -73,12 +75,20 @@ Fillet e chamfer no **fim** da árvore, depois de todos os pads/pockets: "Use dr
 | Fillet/chamfer no meio da árvore | quebra ao mudar dimensão a montante | ver L13 cortada em `lint-rules.md` |
 
 ## 8. Entrega (export)
-
 - `<projeto>-<peca>-<material>-<nozzle>-<layer>.3mf`; decimal com ponto e valor como está no alias (`0.4`, `0.20` → **`0.2`**: evitar `"0.20"` no nome, formate com 2 casas só quando o valor tiver), material sem espaço nem acento `[ACERVO]`.
 - O nome do 3MF do acervo antigo (`<doc>-<Body>.3mf`, 86 arquivos) é **outro** padrão: não há reconciliação possível com entrega velha — vale só para entrega nova.
 - Antes de exportar: lint estático limpo e `Body` correto (não um feature sob o Body).
 
-## Fontes
+## 9. Projeto existente (migração)
+
+Editar um `.FCStd` que já é a peça é outro trabalho: o acervo é **somente leitura** e o modelo atual é a referência de fidelidade.
+
+- Copie para `<peca>/` no `$HOME` e registre o `md5sum` do original antes/depois — original intocado é prova, não promessa.
+- Levante volume e bbox **antes** de tocar (`fcmeasure.py --json`): é a régua contra a qual a migração se justifica.
+- Layout do acervo (`<Projeto>/<doc>.FCStd` + `scripts/` + `reference/`, vários `Std Part`) é o que vale ao editar projeto existente; a estrutura de §1 é a de projeto novo.
+- Escrever no acervo só na pasta de destino que o usuário confirmou, em arquivos novos.
+
+## 10. Fontes
 
 `[ACERVO]` `/home/brenozd/Documents/3D Models/` (somente leitura) — 60 `.FCStd`, contagens reproduzíveis com `scripts/fclint.py` ·
 `[W-FEAT]` https://github.com/FreeCAD/FreeCAD-documentation/blob/main/wiki/Feature_editing.md ·

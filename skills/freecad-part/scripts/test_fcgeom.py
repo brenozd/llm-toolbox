@@ -124,6 +124,34 @@ add.Length, add.Width, add.Height = 20.0, 10.0, 4.0
 save(doc, "walls.FCStd")
 App.closeDocument("walls")
 
+# 8) Pad em Z e Pad em X (sketch no plano YZ): o G01 so checa camada no eixo Z
+#    Length 12.31 nao e multiplo de layer_h 0.20 — em X nao pode virar WARN.
+def pad_doc(name, plane_index, length):
+    doc = App.newDocument(name)
+    sh = doc.addObject("Spreadsheet::Sheet", "p_general")
+    for i, (alias, value) in enumerate(
+        [("material", "PETG"), ("nozzle", "0.4"), ("line_w", "0.45 mm"),
+         ("layer_h", "0.20 mm"), ("orientation", "z"), ("shrink", "1.0"),
+         ("tol_xy", "0.05 mm")], start=1
+    ):
+        sh.set("A%d" % i, alias)
+        sh.set("B%d" % i, value)
+        sh.setAlias("B%d" % i, alias)
+    body = doc.addObject("PartDesign::Body", "Body")
+    sk = body.newObject("Sketcher::SketchObject", "Sketch")
+    sk.AttachmentSupport = [(body.Origin.OriginFeatures[plane_index], "")]
+    sk.MapMode = "FlatFace"
+    sk.addGeometry(Part.Circle(App.Vector(0, 0, 0), App.Vector(0, 0, 1), 5.0), False)
+    pad = body.newObject("PartDesign::Pad", "Pad")
+    pad.Profile = sk
+    pad.Length = length
+    save(doc, name + ".FCStd")
+    App.closeDocument(name)
+
+
+pad_doc("pad_z", 3, 12.31)   # OriginFeatures[3] = XY_Plane -> comprimento em Z
+pad_doc("pad_x", 5, 12.31)   # OriginFeatures[5] = YZ_Plane -> comprimento em X
+
 print("BUILDER_OK")'''
 
 
@@ -169,7 +197,8 @@ class Geom(unittest.TestCase):
         self.assertEqual(self.rules(report, "G02", "WARN"), [], report)
         infos = self.rules(report, "G02", "INFO")
         self.assertEqual(len(infos), 1, report)
-        self.assertIn("nao verificados", infos[0]["msg"])
+        self.assertIn("nao checados", infos[0]["msg"])
+        self.assertIn("--pairs", infos[0]["msg"])
         self.assertEqual(code, 0, "o FAIL vai no JSON, nao no exit")
         self.assertTrue(report["freecad_version"])
         # com o par declarado: FAIL de verdade
@@ -244,6 +273,46 @@ class Geom(unittest.TestCase):
         self.assertIn("3D/3dmodel.model", names)
 
 
+    def test_g02_tolerancia_declarada_a_b_til_n(self):
+        # a:b~N: interferencia INTENCIONAL tolerada ate N mm3 (parafuso na rosca).
+        # overlap.FCStd = 5x5x5 = 125 mm3 de common
+        _, info = self.geom("overlap.FCStd", "--pairs", "caixa_a:caixa_b~200")
+        self.assertEqual(self.rules(info, "G02", "FAIL"), [], info)
+        infos = self.rules(info, "G02", "INFO")
+        self.assertEqual(len(infos), 1, info)
+        self.assertIn("intencional", infos[0]["msg"])
+        self.assertIn("125", infos[0]["msg"])
+        # acima da tolerancia e FAIL, e a mensagem diz qual era a tolerancia
+        _, above = self.geom("overlap.FCStd", "--pairs", "caixa_a:caixa_b~100")
+        fails = self.rules(above, "G02", "FAIL")
+        self.assertEqual(len(fails), 1, above)
+        self.assertIn("~100", fails[0]["msg"])
+        # sem `~N` a tolerancia e zero: o par nao pode interferir
+        _, strict = self.geom("overlap.FCStd", "--pairs", "caixa_a:caixa_b")
+        self.assertEqual(len(self.rules(strict, "G02", "FAIL")), 1, strict)
+        self.assertEqual(self.rules(strict, "G02", "INFO"), [], strict)
+
+    def test_g01_pad_so_checa_camada_no_eixo_z(self):
+        # Pad em Z: Length 12.31 nao e multiplo de 0.20 -> WARN
+        _, z = self.geom("pad_z.FCStd")
+        warns = [f for f in self.rules(z, "G01", "WARN") if "Length" in f["object"]]
+        self.assertEqual(len(warns), 1, z)
+        self.assertIn("camadas", warns[0]["msg"])
+        self.assertFalse([f for f in self.rules(z, "G01", "INFO") if "fora do eixo" in f["msg"]], z)
+        # Pad em X: mesmo Length, nenhum WARN de camada; so um INFO agregado explicando
+        _, x = self.geom("pad_x.FCStd")
+        self.assertEqual([f for f in self.rules(x, "G01", "WARN") if "Length" in f["object"]], [], x)
+        infos = [f for f in self.rules(x, "G01", "INFO") if "fora do eixo Z" in f["msg"]]
+        self.assertEqual(len(infos), 1, x)
+        self.assertIn("Pad", infos[0]["msg"])
+
+    def test_g03_info_agregado_uma_linha(self):
+        # B2: um INFO por arquivo (era um por Fillet/Chamfer a cada rodada)
+        _, report = self.geom("chamfer.FCStd")
+        infos = [f for f in self.rules(report, "G03", "INFO") if "Chamfer" in f["msg"] or "Fillet" in f["msg"]]
+        self.assertEqual(len(infos), 1, report)
+
+
 class Contrato(unittest.TestCase):
     """Partes que rodam em qualquer host, inclusive no CI sem FreeCAD."""
 
@@ -260,8 +329,12 @@ class Contrato(unittest.TestCase):
         )
 
     def test_pares_declarados_parse(self):
-        self.assertEqual(fcgeom._parse_pairs("a:b, c:d"), [("a", "b"), ("c", "d")])
-        self.assertEqual(fcgeom._parse_pairs("a:b,c"), [("a", "b")])
+        # `~N` = tolerancia de interferencia intencional em mm3
+        self.assertEqual(fcgeom._parse_pairs("a:b, c:d"), [("a", "b", 0.0), ("c", "d", 0.0)])
+        self.assertEqual(fcgeom._parse_pairs("a:b~5"), [("a", "b", 5.0)])
+        self.assertEqual(fcgeom._parse_pairs("a:b"), [("a", "b", 0.0)])
+        self.assertEqual(fcgeom._parse_pairs("a:b,c"), [("a", "b", 0.0)])
+        self.assertEqual(fcgeom._parse_pairs("a:b~x"), [("a", "b", 0.0)])
 
     def test_fcgeom_fora_do_freecad_sai_2(self):
         r = subprocess.run(

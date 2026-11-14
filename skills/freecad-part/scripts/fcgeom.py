@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Lint geometrico do freecad-part (G01..G04). Roda DENTRO do FreeCADCmd:
 
-    fc.sh scripts/fcgeom.py peca.FCStd --out ~/peca/out/peca.geom.json [--pairs a:b,c:d]
+    fc.sh scripts/fcgeom.py peca.FCStd --out ~/peca/out/peca.geom.json [--pairs a:b,c:d~5]
 
 O G02 (interferencia) so vale para pares DECLARADOS em --pairs (Labels), os da
 tabela de Interfaces do spec.md: em assembly, parafuso e peca se interpenetram
 por projeto. Sem --pairs sai um unico INFO com a contagem de sobreposicoes.
+
+`a:b` nao pode interferir; `a:b~N` declara interferencia INTENCIONAL de ate N mm3
+(parafuso na rosca do mesmo par): dentro da tolerancia vira INFO, acima vira FAIL.
 
 Saida: {"file", "freecad_version", "findings": [{rule, severity, object, msg}]},
 o mesmo formato dos achados estaticos do fclint.py (que mescla com --geom).
@@ -38,7 +41,7 @@ def _cli_args():
 def _usage(msg=""):
     if msg:
         print("[fcgeom] " + msg, file=sys.stderr)
-    print("uso: fcgeom.py <arquivo.FCStd> --out <saida.json dentro de $HOME> [--pairs a:b,c:d]", file=sys.stderr)
+    print("uso: fcgeom.py <arquivo.FCStd> --out <saida.json dentro de $HOME> [--pairs a:b,c:d~N]", file=sys.stderr)
     return 2
 
 
@@ -57,12 +60,22 @@ def _text(value):
 
 
 def _parse_pairs(spec):
-    """`a:b,c:d` (Labels) -> [("a", "b"), ("c", "d")]."""
+    """`a:b,c:d~5` (Labels) -> [(a, b, tolerancia_mm3)].
+
+    `~N` declara a interferencia intencional do par (parafuso na rosca): ate N mm3
+    tolerado (INFO), acima disso FAIL. Sem `~N` a tolerancia e 0 (par nao interfere).
+    """
     out = []
     for chunk in spec.split(","):
-        first, _, second = chunk.partition(":")
-        if first.strip() and second.strip():
-            out.append((first.strip(), second.strip()))
+        first, _, rest = chunk.partition(":")
+        second, _, tol = rest.partition("~")
+        if not (first.strip() and second.strip()):
+            continue
+        try:
+            tolerated = float(tol) if tol.strip() else 0.0
+        except ValueError:
+            tolerated = 0.0
+        out.append((first.strip(), second.strip(), tolerated))
     return out
 
 
@@ -122,6 +135,24 @@ def _bbox_overlaps(a, b):
     )
 
 
+def _pad_axis(obj):
+    """Eixo real do Pad: Direction declarada, senao a normal do perfil.
+
+    Pad nasce com Direction (1,1,1) (nao unitario, inutil): so vale Direction de
+    comprimento 1. O Length corre na normal do sketch, nao em Z global — era o
+    falso positivo do G01 em pad deitado (`fork_grip_hex_pad.Length` em X).
+    """
+    direction = getattr(obj, "Direction", None)
+    if direction is not None and abs(direction.Length - 1.0) < 1e-6:
+        return direction
+    profile = getattr(obj, "Profile", None) or ()
+    sketch = profile[0] if profile else obj
+    rotation = getattr(getattr(sketch, "Placement", None), "Rotation", None)
+    if rotation is None:
+        return App.Vector(0, 0, 1)
+    return rotation.multVec(App.Vector(0, 0, 1))
+
+
 def check_g01(doc, p_general, add):
     """Multiplos de line_w (paredes) e de layer_h (cotas Z e Length do Pad)."""
     if p_general is None:
@@ -154,10 +185,19 @@ def check_g01(doc, p_general, add):
 
     z_items = [(name, _num(value)) for name, value in vals.items()]
     z_items = [(n, v) for n, v in z_items if v is not None and (n.endswith("_z") or "_z_" in n)]
+    off_axis = []  # Pad cujo comprimento corre fora de Z: a camada nao se aplica
     for obj in doc.Objects:
         if obj.TypeId not in Z_PROPS or "Length" not in obj.PropertiesList:
             continue
+        if obj.TypeId == "PartDesign::Pad" and abs(_pad_axis(obj).z) < 1.0 - 1e-6:
+            off_axis.append(obj.Label)
+            continue
         z_items.append((f"{obj.Label}.Length", _num(obj.Length)))
+    if off_axis:
+        # uma linha agregada: Pad deitado nao vira WARN de camada, nem ruido por eixo
+        add("G01", "INFO", "-",
+            f"{len(off_axis)} Pad(s) com comprimento fora do eixo Z ({', '.join(sorted(off_axis))}): "
+            "multiplos de layer_h nao se aplicam")
     for name, n in z_items:
         if n is None:
             continue
@@ -179,13 +219,11 @@ def check_g02(solids, pairs, add):
     """Interferencia (Shape.common > TOL) so nos pares declarados em --pairs."""
     if not pairs:
         n = len(_bbox_pairs(solids))
-        add("G02", "INFO", "-",
-            f"{n} par(es) de solidos com bbox sobreposta nao verificados: declare os pares "
-            "que a spec separa em --pairs a:b,c:d")
+        add("G02", "INFO", "-", f"{n} par(es) com bbox sobreposta nao checados (declare em --pairs a:b)")
         return
     by_label = {a.Label: (a, sa) for a, sa in solids}
     by_label.update({a.Name: (a, sa) for a, sa in solids})
-    for first, second in pairs:
+    for first, second, tolerated in pairs:
         left, right = by_label.get(first), by_label.get(second)
         if not left or not right:
             add("G02", "WARN", f"{first}/{second}",
@@ -197,11 +235,19 @@ def check_g02(solids, pairs, add):
         except Exception as exc:  # OCCT pode falhar em geometria degenerada
             add("G02", "WARN", f"{a.Label}/{b.Label}", f"Shape.common falhou: {exc}")
             continue
-        if volume > TOL:
-            add("G02", "FAIL", f"{a.Label}/{b.Label}", f"interferencia entre solidos: {volume:.3f} mm3")
+        if volume <= TOL:
+            continue
+        if tolerated > 0 and volume <= tolerated:
+            add("G02", "INFO", f"{a.Label}/{b.Label}",
+                f"interferencia intencional {volume:.3f} mm3 dentro da tolerancia ~{tolerated:g} mm3")
+        else:
+            above = f" (tolerancia ~{tolerated:g} mm3)" if tolerated > 0 else ""
+            add("G02", "FAIL", f"{a.Label}/{b.Label}",
+                f"interferencia entre solidos: {volume:.3f} mm3{above}")
 
 def check_g03(doc, add):
     """Fillet/Chamfer: Shape valido e raio efetivo (pedido x limites do corpo)."""
+    props, edged = [], []
     for obj in doc.Objects:
         if obj.TypeId not in ("PartDesign::Fillet", "PartDesign::Chamfer"):
             continue
@@ -211,14 +257,9 @@ def check_g03(doc, add):
         # shortcut: a versao 1.1.x expoe Radius/Size unico (Base.Quantity); se um dia
         # houver raio por aresta, estas pistas delatam e a regra precisa mudar
         per_edge = [p for p in obj.PropertiesList if p.startswith(("RadiusPer", "Radii", "SizePer"))]
-        add(
-            "G03",
-            "INFO",
-            obj.Label,
-            f"{obj.TypeId.split('::')[-1]}.{prop or 'Radius/Size'} = "
-            + ("por aresta (%s)" % ", ".join(per_edge) if per_edge else "propriedade unica")
-            + f" no FreeCAD {'.'.join(str(v) for v in App.Version()[:3])}",
-        )
+        if per_edge:
+            edged.append(f"{obj.Label} ({', '.join(per_edge)})")
+        props.append(f"{obj.TypeId.split('::')[-1]}.{prop or 'Radius/Size'}")
         shape = getattr(obj, "Shape", None)
         if not shape or not shape.Solids or not shape.isValid():
             add("G03", "WARN", obj.Label, "Shape invalido: o raio/chanfro nao fechou a geometria")
@@ -234,6 +275,13 @@ def check_g03(doc, add):
                     obj.Label,
                     f"{prop} {size:g} mm > metade da menor dimensao ({smallest / 2:g} mm): pode nao ser o valor efetivo",
                 )
+    if props:
+        # B2: um INFO por arquivo, nao um por dress-up (a sessao real via o mesmo
+        # "Fillet.Radius = propriedade unica" em todas as rodadas)
+        shapes = ", ".join(sorted(set(props)))
+        detail = f"; por aresta em {', '.join(sorted(edged))}" if edged else " (propriedade unica)"
+        version = ".".join(str(v) for v in App.Version()[:3])
+        add("G03", "INFO", "-", f"{len(props)} Fillet/Chamfer com {shapes}{detail} no FreeCAD {version}")
 
 
 def check_g04(solids, links, p_general, add):

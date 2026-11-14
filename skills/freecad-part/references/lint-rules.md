@@ -1,6 +1,6 @@
-# Regras do lint v0.1 — estático (L), geométrico (G) e export
+# Regras do lint v0.2 — estático (L), geométrico (G) e export
 
-O lint da v0.1 tem **duas camadas**, e as duas fazem parte da entrega:
+O lint da v0.2 tem **duas camadas**, e as duas fazem parte da entrega:
 
 1. **Estático** (`scripts/fclint.py`): lê o `.FCStd` como zip + XML (`Document.xml`), somente leitura, sem GUI e sem FreeCAD. Códigos `L01`…`L10`.
 2. **Geométrico** (`scripts/fcgeom.py`, rodado **dentro do `FreeCADCmd`** via `scripts/fc.sh`): abre o documento e mede forma. Códigos `G01`…`G04`.
@@ -20,6 +20,16 @@ fclint.py <arquivo.FCStd|dir>... [--json] [--baseline FILE] [--update-baseline]
 - `--baseline FILE` é ratchet: só FAIL que não está na baseline quebra o gate; `--update-baseline` regrava e **exige `--baseline FILE`** (exit 2 sem ele — nunca escreve no CWD, que pode ser o acervo). A chave é o **caminho completo resolvido** do `.FCStd`, não o basename: `v1/bob.FCStd` e `v2/bob.FCStd` são documentos distintos e um não mascara a regressão do outro.
 - `--selftest` monta documentos sintéticos em `$HOME` e roda as regras sem depender do acervo.
 
+Os dois wrappers que evitam redigitar a pipeline (é o caminho normal na fase 5/6):
+
+```
+fccheck.sh  <fcstd> [--pairs a:b[~N][,...]] [--baseline F] [--update-baseline] [--json] [--export]   # lint + --geom (+ 3MF) em UM comando
+fcmeasure.py <fcstd> [--faces] [--section axis=valor] [--dist A:B] [--json]  # via fc.sh: bbox, volume, área, sólidos/faces
+```
+
+- `fccheck.sh` reusa `fclint.py --geom` e, com `--export`, `export_3mf.py --per-body` (1 Body = 1 `.3mf`); exit igual ao do `fclint.py`. Ele **avisa** (e o resultado não vale) quando o `.FCStd` muda durante a execução (mtime) ou quando existe documento aberto mais novo que o arquivo — sintoma clássico de save via MCP concorrente com lint.
+- `fcmeasure.py` é o medidor: substitui sondagem geométrica à mão. `--faces` lista as faces planas por eixo (intervalos, para conferir separação de grooves), `--section axis=valor` corta o sólido num plano (`z=0`) e `--dist A:B` mede face a face. `--json` para a spec.
+
 `fcgeom.py` roda **dentro do FreeCADCmd** — argv: `<fcstd> --out <json> [--pairs A:B,...]`; grava
 `{"file", "freecad_version", "findings":[{"rule","severity","object","msg"}]}` com `severity` em `FAIL|WARN|INFO`.
 Caminhos de entrada/saída sempre dentro de `$HOME` (o flatpak não vê `/tmp`).
@@ -32,7 +42,7 @@ Toda regra nasce do acervo e tem uma armadilha de falso positivo documentada —
 
 | Código | Regra | Sev. | Lê de | Armadilha de falso positivo |
 |---|---|---|---|---|
-| **L01** | `Label` fora do padrão de `naming.md`: tipo obrigatório fora dos 7 (`sk pad pkt fil chm lcs dp`), lexema fora de `[a-z0-9_]`, começa com dígito, ou **label duplicado** no documento | FAIL | `<Property name="Label">` de todo objeto | classe fora da lista (`Mirrored`, `Pattern`, `Part::Feature`, `App::Link`) e planilha `p_*`/`d_*` → **WARN**, não FAIL. Não inferir tipo pelo código para validar a classe |
+| **L01** | `Label` fora do padrão de `naming.md`: tipo obrigatório fora dos 8 (`sk pad pkt fil chm lcs dp bdy`), lexema fora de `[a-z0-9_]`, começa com dígito, ou **label duplicado** no documento | FAIL | `<Property name="Label">` de todo objeto | classe fora da lista (`Mirrored`, `Pattern`, `Part::Feature`, `App::Link`) e planilha `p_*`/`d_*` → **WARN**, não FAIL. `PartDesign::Body` tem tipo próprio (`bdy`): Body sem `bdy` no label é WARN de tipo desconhecido, não de classe. Não inferir tipo pelo código para validar a classe |
 | **L02** | `Spreadsheet::Sheet` com `Name != Label` | FAIL | `Label` + atributo `name` do objeto | planilha criada antes da convenção; é bug real (`Spreadsheet001`), corrija — não é ruído |
 | **L03** | Expressão com **endereço de célula** (`<<Sheet>>.B2`, `$Sheet.B2`) | FAIL | `ExpressionEngine` → `expression` | alias válido não é endereço; referência externa `=File#<<p_general>>.alias` é alias, não endereço |
 | **L04** | Alias definido e nunca usado (órfão) | WARN · **off por default** | `Cell alias` × todas as expressões | planilha-espelho (`nas_case`: 0 expressões, ~103 aliases por design) é legítima `[ACERVO]`; parâmetro ainda não ligado é estado normal ("medir na impressora") |
@@ -56,7 +66,7 @@ código `G00`: o `G*` não verificado não é achado).
 | Código | Regra | Sev. | Como mede | Armadilha de falso positivo |
 |---|---|---|---|---|
 | **G01** | Aliases `*_wall*` múltiplos de `line_w`; cotas em Z e `Pad.Length` múltiplos de `layer_h` | WARN (INFO quando não dá para verificar) | valor da planilha ÷ `line_w`/`layer_h`, tolerância `1e-3` | **depende da orientação declarada no `spec.md`**: só é múltiplo de camada o que está no eixo Z de impressão. Sem `p_general`, sem `line_w` ou sem o alias `orientation`, a parte correspondente não roda e sai **INFO** (não verificado ≠ não múltiplo). Arredondamento de `fillet_r_use` a 0,1 mm viola de propósito — está na lista de exceções (`chamfer_bed`, `fillet_r_use`) |
-| **G02** | Interferência entre peças distintas: `Shape.common().Volume > 1e-3` mm³ | FAIL **só nos pares declarados** | par a par, apenas entre os pares passados em `--pairs A:B,...` (Labels de `PartDesign::Body`/`Part::Feature` com sólido) | **sem `--pairs` não é FAIL**: sai um único INFO com a contagem de pares de sólidos com bbox sobreposta. Em assembly o parafuso e a peça se interpenetram por projeto — no `homelab_rack` o par-a-par dava 319 FAIL irrecuperáveis. Os pares a checar são os da tabela de Interfaces do `spec.md` (peças que a spec separa e que não podem se cruzar). `App::Link` repetiria o volume do alvo que já está no documento → o `fcgeom.py` **ignora** Link (conta e informa quantos no G04); link nunca é tratado como volume cheio (senão todo `lcs_*`/link vira interferência total). Par declarado que não resolve para dois sólidos = WARN |
+| **G02** | Interferência entre peças distintas: `Shape.common().Volume > tol` mm³ | FAIL **só nos pares declarados** | par a par, apenas entre os pares passados em `--pairs A:B,...` (Labels de `PartDesign::Body`/`Part::Feature` com sólido); `A:B~N` tolera até `N` mm³ e **acima disso é FAIL** | **sem `--pairs` não é FAIL**: sai um único INFO com a contagem de pares de sólidos com bbox sobreposta. Em assembly o parafuso e a peça se interpenetram por projeto — no `homelab_rack` o par-a-par dava 319 FAIL irrecuperáveis. Os pares a checar são os da tabela de Interfaces do `spec.md` (peças que a spec separa e que não podem se cruzar); parafuso/insert/rosca **nunca** entram como `A:B`, só como `A:B~N` com o `N` medido antes (rosca macho/fêmea do mesmo par nunca vira par do G02). `App::Link` repetiria o volume do alvo que já está no documento → o `fcgeom.py` **ignora** Link (conta e informa quantos no G04); link nunca é tratado como volume cheio (senão todo `lcs_*`/link vira interferência total). Par declarado que não resolve para dois sólidos = WARN |
 | **G03** | `Fillet`/`Chamfer` com `Shape.isValid() == False`, ou valor efetivo ≠ pedido | WARN | `Shape.isValid()`, `Radius` (**Fillet**) / `Size` (**Chamfer**) na propriedade única, contagem de arestas | a propriedade muda com o tipo: `PartDesign::Chamfer` **não tem** `Radius`, tem `Size` — ler só `Radius` deixa o chanfro fora da comparação. Fillet/Chamfer podem ser únicos ou por aresta conforme a versão: **registre na saída** qual dos dois a versão detectada usa (`INFO`) antes de comparar. Raio efetivo limitado pela aresta vizinha é normal, não é erro |
 | **G04** | bbox, volume do sólido e aviso de shrink | INFO | `BoundBox`, `Shape.Volume` | nada — é informação para a spec e para o faturamento de material |
 

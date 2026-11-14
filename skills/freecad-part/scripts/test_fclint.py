@@ -168,6 +168,28 @@ class TestRules(Base):
             r = self.rules([sketch("case_wall_sk", attach=[("Pad", sub)])])
             self.assertIn("L08", r, sub) if not sub.startswith("XY_Plane") else self.assertNotIn("L08", r, sub)
         self.assertIn("L08", self.rules([sketch("case_wall_sk", attach=[("Pad", "")])]))
+        # A1: plano/eixo/ponto da origem com sub vazio É o datum, não geometria gerada
+        for name, cls in (("XY_Plane", "App::Plane"), ("XZ_Plane001", "App::Plane"),
+                          ("X_Axis", "App::Line"), ("Origin", "App::Origin")):
+            objs = [{"name": name, "type": cls}, sketch("case_wall_sk", attach=[(name, "")])]
+            self.assertNotIn("L08", self.rules(objs), name)
+
+    def test_l08_face_gerada_continua_acusando(self):
+        # o par do A1: plano da origem cala, aresta/face gerada do Pad acusa
+        self.assertIn("L08", self.rules([sketch("case_wall_sk", attach=[("Pad", "Face8")])]))
+
+    def test_l01_body_aceita_bdy(self):
+        def findings(label):
+            path = self.write([{"name": "Body", "type": "PartDesign::Body", "label": label}])
+            return [f for f in fclint.lint_doc(fclint.parse_doc(path)) if f["rule"] == "L01"]
+
+        # 0.2: `<peca>_bdy` e `<peca>_<funcao>_bdy`; `_body` do acervo 0.1 também passa
+        for label in ("grip_bdy", "fork_grip_bdy", "fork_grip_body"):
+            self.assertEqual(findings(label), [], label)
+        # Body sem lexema de tipo nenhum: WARN (não FAIL como os 7 tipos de 0.1)
+        r = findings("fork_grip")
+        self.assertEqual([f["severity"] for f in r], ["WARN"], r)
+        self.assertIn("bdy", r[0]["msg"])
 
     def test_l09_p_general_aliases(self):
         self.assertNotIn("L09", self.rules([GENERAL]))
@@ -221,6 +243,26 @@ class TestCli(Base):
         self.assertEqual(data["totals"]["FAIL"], 0)
         self.assertEqual(len(data["files"]), 2)
         self.assertTrue(any(f["rule"] == "L08" for f in data["files"][0]["findings"] + data["files"][1]["findings"]))
+
+    def test_dica_de_baseline_com_warn(self):
+        # M3: WARN sem baseline ganha a dica do ratchet; exit code não muda
+        warn = self.write([sketch("case_wall_sk", attach=[("Pad", "Face12")])], "w.FCStd")
+
+        def capture(argv):
+            buf = io.StringIO()
+            stdout, sys.stdout = sys.stdout, buf
+            try:
+                return self.run_main(argv), buf.getvalue()
+            finally:
+                sys.stdout = stdout
+
+        code, out = capture([warn])
+        self.assertEqual(code, 0)
+        self.assertIn("--update-baseline", out)
+        base = os.path.join(self.tmp, "b.json")
+        self.assertNotIn("--update-baseline", capture([warn, "--baseline", base, "--update-baseline"])[1])
+        _, ratcheted = capture([warn, "--baseline", base])
+        self.assertNotIn("--update-baseline", ratcheted)
 
     def test_baseline_ratchet(self):
         bad = self.write([sheet("Spreadsheet001", [], label="p_general")])

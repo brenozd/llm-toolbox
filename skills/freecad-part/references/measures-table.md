@@ -7,7 +7,7 @@ Três planilhas por projeto, nunca uma. Colunas fixas, nesta ordem:
 | `alias` | nome da célula no FreeCAD (inglês, `[a-z0-9_]`) | `wall_t` |
 | `valor` | literal **com unidade** (`=1.2 mm`) ou fórmula começando com `=` | `=2*line_w` |
 | `unidade` | `mm`, `-` (adimensional), `deg`, `text` — só para leitura humana e para o lint | `mm` |
-| `origem` | `projeto`, `datasheet`, `medido`, `norma`, `derivado`, `heuristica` | `derivado` |
+| `origem` | `projeto`, `datasheet`, `medido`, `norma`, `derivado`, `heuristica`, `assumido` | `derivado` |
 | `formula` | a fórmula em texto legível (e a fonte: seção/URL) | `n*line_w, n>=2 → derivation.md` |
 
 Regras:
@@ -60,6 +60,16 @@ Quem cria `d_`: o script de planilhas do template, na fase de planilhas — nunc
 - Nome de objeto em expressão é `<<Label>>`; propriedade por ponto: `<<d_lid>>.fillet_r_use`.
 - Constraint de sketch: `<<case_wall_sk>>.Constraints.wall_h` (nome, nunca `Constraints[9]`) `[W-EXPR]`.
 - Referência externa: `=File#<<p_general>>.alias` — tolerada pelo lint, sem L05 falso `[W-SHEET]`.
+
+## Migração: baseline medido
+
+Em projeto existente (ver `SKILL.md` §Migração) o primeiro bloco de medidas não vem de decisão, vem de **medição do arquivo atual**:
+
+```sh
+scripts/fcmeasure.py <copia>.FCStd --json > <peca>/out/baseline.json
+```
+
+Transcreva para `p_<comp>` com `origem = medido` — `base_vol` (mm³), `base_bbox_x/y/z` (mm) — e trate como régua de fidelidade: a spec declara a divergência tolerada por grandeza (`±0` = geometria intocada; qualquer outro valor precisa de autorização do usuário, `assumido` quando for estimativa). Volume derivado de fórmulas (`d_`) **não** substitui essa medição: é comparação, não parâmetro.
 
 ## Planilha-espelho
 

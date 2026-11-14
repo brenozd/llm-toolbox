@@ -1,6 +1,6 @@
 # Spec — <peça>
 
-`rev: A` · `projeto: <projeto>` · unidade: **mm** · alvo: **FDM**
+`rev: A` · `projeto: <projeto>` · `modo: <novo | mcp | migracao>` · unidade: **mm** · alvo: **FDM**
 Artefatos: `<projeto>/<peca>/<peca>.FCStd`, esta `spec.md`, `out/*.3mf`
 
 Esta spec é a fonte de verdade dos parâmetros. `templates/build_sheets.py` só
@@ -12,6 +12,11 @@ valor mudar aqui e não lá, a planilha está errada.
 <uma frase: o que a peça faz, onde é usada e o que acontece se ela falhar>
 
 Esforço: <carga estática / impacto / nada>. Exposição: <sol, UV, calor, umidade>.
+
+Mecanismo de fixação: <o que prende a peça em quê, com que elemento (parafuso
+M6 / insert / cola / encaixe elástico)>. Eixos: **encaixe = <X>**,
+**aperto = <Y>**, **deslizamento = <Z>**. A força de aperto corre no eixo do
+aperto; se o parafuso aperta noutro eixo, a folga do encaixe é o que segura.
 
 ## Interfaces
 
@@ -25,23 +30,33 @@ Esforço: <carga estática / impacto / nada>. Exposição: <sol, UV, calor, umid
 crítico → o entregável inclui cupom de teste com 2 folgas vizinhas.
 
 Peças separadas que **não podem se cruzar** (o resto — parafuso, insert, link —
-se interpenetra por projeto) são a lista do G02: passe os pares de `Label` em
-`fclint.py --geom --pairs "Body:lid,Body:clip"`. Sem pares declarados o G02 só
-informa quantos sólidos têm bbox sobreposta.
+se interpenetra por projeto) são a lista do G02. Duas formas de par:
+
+- `a:b` — folga obrigatória: qualquer intersecção é **FAIL**;
+- `a:b~N` — intersecção **intencionada** tolerada até `N` mm³ (parafuso na
+  rosca: meça com `fcmeasure.py --dist`) — acima de `N` é FAIL.
+
+Passe os pares em `scripts/fccheck.sh <fcstd> --pairs "grip:bracket,grip:lid~8"`.
+Parafuso/insert/rosca **nunca** como `a:b`.
+
+| Par (`Label`) | Intenção | Tolerância |
+| --- | --- | --- |
+| `<peca_a>:<peca_b>` | não pode interferir | `0` |
 
 ## Medidas
 
 Uma linha por célula de planilha. `valor` leva a unidade na própria célula
 (`0.4 mm`) ou é fórmula começando com `=`; `unidade` é `mm`, `-`, `deg` ou
-`text`; `origem` é `projeto`, `datasheet`, `medido`, `norma`, `derivado` ou
-`heuristica`; `formula` cita a seção de `references/` que justifica o número.
+`text`; `origem` é `projeto`, `datasheet`, `medido`, `norma`, `derivado`, `heuristica` ou
+`assumido`; `formula` cita a seção de `references/` que justifica o número.
 
 Estas tabelas são transcritas uma vez por projeto, antes de modelar (mudou a
-lista de aliases, rode de novo):
+lista de aliases, rode de novo). Copie o script e edite **a cópia** — a skill é
+read-only:
 
 ```
-sh skills/freecad-part/scripts/fc.sh templates/build_sheets.py \
-    --pass "$HOME/<projeto>/<peca>/<peca>.FCStd"
+cp skills/freecad-part/templates/build_sheets.py <peca>/build_sheets.py
+sh skills/freecad-part/scripts/fc.sh <peca>/build_sheets.py --pass "$HOME/<projeto>/<peca>/<peca>.FCStd"
 ```
 
 O `--pass` é obrigatório: sem ele o FreeCADCmd trata o caminho como documento
@@ -103,15 +118,19 @@ medido da vertical: <quantos graus>.
 
 Verificados pelo lint — objetivo, bloqueia a entrega:
 
-- `python3 skills/freecad-part/scripts/fclint.py <peca>.FCStd --geom` → exit 0,
-  0 FAIL. Regras estáticas L01–L10 (`references/lint-rules.md`): Label no
-  padrão, `Name == Label` na planilha, sem endereço de célula, alias existente,
-  constraint dimensional nomeada, `p_general` completo, valor com unidade.
+- `scripts/fccheck.sh <peca>.FCStd --baseline out/lint.json --export` → exit 0,
+  0 FAIL (lint + geométrico + 3MF em um comando). Regras estáticas L01–L10
+  (`references/lint-rules.md`): Label no padrão, `Name == Label` na planilha,
+  sem endereço de célula, alias existente, constraint dimensional nomeada,
+  `p_general` completo, valor com unidade.
 - Geométricas G01–G04 (`--geom`, via `fc.sh`): múltiplos de `line_w`/`layer_h`,
   fillet/chamfer válidos com raio ≥ `fillet_r_min`, bbox/volume registrados; sem interferência
   entre as peças separadas desta spec (`--pairs` com os pares da tabela de
   Interfaces).
-- `<assert>`: parede ≥ 2×bico, furo ≥ 2×bico, bbox = <x> × <y> × <z> mm.
+- Prova visual (`out/iso.png` + seções `fcmeasure.py --section`) mostrada e
+  aprovada no Gate 4, antes do lint.
+- `<assert>`: parede ≥ 2×bico, furo ≥ 2×bico, bbox = <x> × <y> × <z> mm e
+  volume = <v> mm³ medidos com `fcmeasure.py`.
 
 Julgados pelo revisor (subagente, sem medir):
 
@@ -124,3 +143,33 @@ Julgados pelo revisor (subagente, sem medir):
 
 `rev: A` — lint: 0 FAIL, 2 WARN (G01: `slot_w` não é múltiplo de `line_w`).
 Revisor: "canto vivo no topo; parede OK". → raio 1,2 mm aprovado, `rev: B`.
+
+## Log de gates
+
+Uma linha por gate, escrita **antes** de seguir para a fase seguinte. Gate sem
+linha = gate não confirmado (não avance).
+
+```
+gate 1 — OK do usuário (função/interfaces/perfil)
+gate 2 — OK do usuário (12 aliases, 4 derivados)
+gate 3 — OK do usuário
+gate 4 — OK do usuário (out/iso.png + fcmeasure bbox <x>×<y>×<z>)
+gate 5 — OK do usuário (0 FAIL, 2 WARN)
+gate 6 — OK do usuário (<n> × .3mf)
+```
+
+## Migração (só em projeto existente)
+
+- Original: `<caminho no acervo>` · md5 antes `<?>` / depois `<?>` (**intocado**).
+- Cópia de trabalho: `<peca>/<peca>.FCStd`.
+- Baseline medido: volume `<v>` mm³, bbox `<x>×<y>×<z>` mm, `<n>` sólidos
+  (`out/baseline.json`).
+- Fidelidade: intocável = <o quê>; pode mudar = <o quê>. Divergência tolerada:
+  volume `<±0>` / bbox `<±0>`.
+- Mapa `Name`/`Label` (antes → depois) e o que virou constraint nova:
+
+| `Name` atual | `Label` atual | `Label` novo | Ação |
+| --- | --- | --- | --- |
+| `Sketch001` | `Sketch001` | `grip_wall_sk` | só `Label` (Name fica) |
+
+- Dívida declarada: <ex. `wall_t` real 0.97 ≠ 0.96 — geometria preservada>.
