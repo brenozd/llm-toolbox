@@ -14,11 +14,6 @@
     "skills": [
       "./skills"
     ],
-    "subagents": {
-      "agents": [
-        "./agents"
-      ]
-    },
     "extensions": [
       "./extensions/tutor/index.js",
       "./extensions/safe-bash/index.js"

@@ -1,6 +1,6 @@
 # llm-toolbox
 
-MCP servers packaged as OCI containers (Python), plus reusable agent skills, subagents and Pi extensions.
+MCP servers packaged as OCI containers (Python), plus reusable agent skills and Pi extensions.
 
 > This repository is a public mirror. The origin is self-hosted: CI runs on a
 > self-hosted Woodpecker instance and the OCI images are published to
@@ -12,18 +12,13 @@ MCP servers packaged as OCI containers (Python), plus reusable agent skills, sub
 
 - **MCP servers** — one container image per integration, published to `harbor.bzd.gg`. The plugin runs each of them through `scripts/lazy-mcp.py`, a stdlib-only shim that answers the MCP handshake from a cache and starts the container only when a tool is actually called (see [Resource usage](#resource-usage-and-lazy-loading)).
 - **Skills** — `SKILL.md` workflows shared by Claude Code, Pi, Gemini CLI and other `SKILL.md`-compatible agents.
-- **Agents** — standalone subagents for isolated-context or async work.
 - **Extensions** — Pi extensions (`extensions/tutor`, `extensions/safe-bash`) shipped with the package.
 
 Everything here is deliberately small: each server is a single-purpose Python MCP server, each skill is a set of instructions, and no server runs longer than it is being used — with one deliberate exception, `whatsapp`, which is never idle-stopped (its pairing session degrades on restart, so it runs with `LAZY_MCP_IDLE_SECONDS=0`; see [Resource usage](#resource-usage-and-lazy-loading)).
 
 ### Agents
 
-[`agents/`](agents/) holds self-contained subagents, with no skill dependency: `deep-clean` (find-and-fix sweep), `doc-audit` (sync docs with code), `refactor` (phased multi-file refactor), `ui-review` (web UI audit), `debug` (reproduce/root-cause/fix/verify), `devils-advocate` (stress-test an idea), `pr-review` (evidence-first PR review, read-only until approved; delegates finding checks to `pr-review-verifier`), `expert-embedded-c-engineer` (MISRA/CERT C, standard-aware), `expert-cpp-software-engineer` (modern C++, standard-aware), `se-ux-ui-designer` (JTBD analysis and journey mapping).
-
-Under Claude Code they load from `agents/` automatically as plugin subagents. Under [Pi](https://pi.dev) they require the [pi-subagents](https://github.com/nicobailon/pi-subagents) extension installed separately; this package declares them via `pi.subagents.agents` in `package.json`, so once pi-subagents is installed, `pi install git:github.com/brenozd/llm-toolbox` picks them up.
-
-Agent `tools:` lines list both Claude Code and Pi names. Edit only the lowercase (Pi) names, then run `scripts/sync-agent-tools.py` (also a pre-commit hook) to regenerate `tools:` and `excludeTools:` — see the script header for why.
+Subagents moved to the personal `bpi` repo (`~/Documents/Breno/bpi`), which symlinks them into `~/.pi/agent/agents` and declares them as a Pi package (`pi.subagents.agents` in its `package.json`). This repo no longer ships any.
 
 ### Icon
 
