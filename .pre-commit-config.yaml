@@ -29,9 +29,3 @@ repos:
         language: script
         stages: [post-commit]  # needs the final message: feat -> minor, ! -> major, else patch
         always_run: true
-      - id: sync-agent-tools
-        name: sync agent tools (Pi + Claude Code names)
-        entry: scripts/sync-agent-tools.py
-        language: script
-        files: ^agents/.*\.md$
-        pass_filenames: false
