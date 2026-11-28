@@ -1,12 +1,12 @@
 ---
 name: distrobox
-description: "Persistent per-project distrobox container (Ubuntu 24.04, systemd) to build and test code isolated from the host. Use for: \"run this in a sandbox\", \"test in a container\", \"I need systemd to test this\", /distrobox."
+description: "Persistent per-project distrobox container (Fedora toolbox default, optional --root/systemd) to build and test code isolated from the host. Use for: \"run this in a sandbox\", \"test in a container\", \"I need systemd to test this\", /distrobox."
 allowed-tools:
   - Bash
   - Read
   - AskUserQuestion
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # distrobox
@@ -29,62 +29,58 @@ User says: "run/test this in a sandbox", "isolated environment", "distrobox",
    PROJ_DIR="$PWD"
    NAME="sbx-$(basename "$PROJ_DIR")-$(printf %s "$PROJ_DIR" | sha1sum | cut -c1-6)"
    HOME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-homes/$NAME"
-   IMAGE="quay.io/toolbx/ubuntu-toolbox:24.04"
+   IMAGE="registry.fedoraproject.org/fedora-toolbox:45"   # host is Fedora; use ubuntu-toolbox:24.04 only if the user wants apt
    ```
 
-   The name is stable per project dir, so re-runs reuse the same container.
+   Stable per project dir, so re-runs reuse the same container.
 
-2. **Ask about extra volumes.** Use `AskUserQuestion` (or a plain question) —
-   "Mount anything besides the project and the standard dep caches?".
-   Collect zero or more `host:container` pairs. Default: none.
+2. **Ask once** (single `AskUserQuestion`):
+   - **Rootful?** Needed for raw sockets / ICMP (`traceroute`, `ping`, `nmap`),
+     netns, iptables, real systemd services. Default: rootless. Rootful = `--root`.
+   - Extra `host:container` volumes (default none).
+   - Optional: user-given name (e.g. `sbx-traceroute`) overrides `$NAME`.
 
-3. **Create** (skip entirely if `distrobox list` already shows `$NAME` — just
-   `enter` it). Dep caches are mounted from the host so the container shares
-   downloads with normal host builds; only create the dirs that make sense for
-   the project's stack:
+3. **Create** (skip if `distrobox list` already shows `$NAME`). Set
+   `ROOT="--root"` if rootful, else `ROOT=""`. `--root` needs sudo/pkexec, which
+   the agent cannot answer: **print the command and ask the user to run it in
+   their terminal**, then continue once `distrobox list $ROOT` shows `$NAME`.
 
    ```bash
-   mkdir -p "$HOME_DIR" \
-     "$HOME/.cache/pip" "$HOME/.npm" "$HOME/.cargo/registry" \
-     "$HOME/.cache/go-build" "$HOME/.cache/sandbox-apt"
-
-   distrobox create \
-     --name "$NAME" \
-     --image "$IMAGE" \
+   mkdir -p "$HOME_DIR"
+   distrobox create $ROOT \
+     --name "$NAME" --image "$IMAGE" --yes \
      --home "$HOME_DIR" \
-     --init \
-     --yes \
      --volume "$PROJ_DIR:/opt/$(basename "$PROJ_DIR"):rw" \
-     --volume "$HOME/.cache/pip:$HOME_DIR/.cache/pip:rw" \
-     --volume "$HOME/.npm:$HOME_DIR/.npm:rw" \
-     --volume "$HOME/.cargo/registry:$HOME_DIR/.cargo/registry:rw" \
-     --volume "$HOME/.cache/go-build:$HOME_DIR/.cache/go-build:rw" \
-     --volume "$HOME/.cache/sandbox-apt:/var/cache/apt/archives:rw" \
-     --additional-packages "systemd libpam-systemd" \
      --absolutely-disable-root-password-i-am-really-positively-sure
-   # add one --volume per extra pair from step 2
+   # add --init --additional-packages "systemd" ONLY if the test needs systemd as PID 1
+   # add one --volume per extra pair; dep caches (pip/npm/cargo/go) only if the stack uses them
    ```
 
-4. **Run** the user's commands inside, working dir set to the mounted project:
+   Install tools after creation (fedora: `dnf`, ubuntu: `apt`), e.g.
+   `distrobox enter $ROOT "$NAME" -- sudo dnf install -y traceroute`.
+
+4. **Hand the sandbox to yourself / subagents**: always use the exact prefix
+   (include `--root` when rootful) and pass it verbatim in briefs:
 
    ```bash
-   distrobox enter "$NAME" -- bash -lc 'cd /opt/<basename> && <commands>'
+   SBX="distrobox enter $ROOT $NAME --"
+   $SBX bash -lc 'cd /opt/<basename> && <commands>'
    ```
 
-   For systemd-dependent tests, `--init` gives a real PID 1; `systemctl` works.
+   Tell the user the name and whether it is rootful.
 
-5. **Report** stdout/exit codes back to the user.
+5. **Report** stdout/exit codes back.
 
-6. **Clean up** — only when the user asks (`/distrobox clean`, "destroy it", "I'm
-   done"). Persistent by default.
+6. **Clean up** only on request (`/distrobox clean`). Use the same `$ROOT`:
 
    ```bash
-   distrobox rm -f "$NAME"
-   rm -rf "$HOME_DIR"          # keeps the shared host dep caches
+   distrobox rm $ROOT -f "$NAME"
+   rm -rf "$HOME_DIR"
    ```
 
 ## Notes
 
+- Rootless and rootful containers are separate: `distrobox list/enter/rm` need `--root` to see rootful ones.
 - First `create` with a fresh image pulls ~500MB — warn the user it may take a minute.
 - The project is mounted, not copied: writes inside the container hit real files.
   If the commands are destructive, mount `:ro` or `git stash` first.

@@ -336,7 +336,7 @@ def cmd_cites(args):
             cited_by=d[field].get("citationCount"),
             source="snowball",
         )
-        for d in data.get("data", [])
+        for d in (data.get("data") or [])  # S2 returns "data": null, not [], for zero neighbours
         if d.get(field)
     ]
     emit(envelope("snowball", doi, len(records), records, dir=args.dir), args.out)
