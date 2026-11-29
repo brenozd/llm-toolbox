@@ -11,6 +11,7 @@ class FakeClient:
         self.downloaded: list[bytes] = []
         self.connect_calls = 0
         self.closed = False
+        self.wait_args: list[float] = []
 
     @property
     def is_connected(self) -> bool:
@@ -25,6 +26,10 @@ class FakeClient:
 
     def connect(self) -> None:
         self.connect_calls += 1
+
+    def wait_connected(self, timeout: float) -> bool:
+        self.wait_args.append(timeout)
+        return self.connected
 
     def close(self) -> None:
         self.closed = True

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,6 +72,10 @@ class Store:
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         os.chmod(self.path, 0o600)
         self._lock = threading.Lock()
+        # sync-activity signal for whatsapp_load_messages: handlers run on Go callback threads, so it lives under the lock
+        self._writes = 0
+        self._messages = 0
+        self._last_write = 0.0
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=5)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
@@ -84,9 +89,20 @@ class Store:
         with self._lock:
             self._db.close()
 
+    def stats(self) -> dict:
+        """Write counters and the monotonic time of the last write: the offline-sync activity signal."""
+        with self._lock:
+            return {"writes": self._writes, "messages": self._messages, "last_write": self._last_write}
+
+    def _wrote(self, messages: bool) -> None:
+        self._writes += 1
+        self._messages += int(messages)
+        self._last_write = time.monotonic()
+
     def upsert_chat(self, jid: str, name: str | None = None, ts: str | None = None) -> None:
         with self._lock, self._db:
             self._chat(jid, name, ts)
+            self._wrote(messages=False)
 
     def _chat(self, jid: str, name: str | None, ts: str | None) -> None:
         self._db.execute(
@@ -105,6 +121,7 @@ class Store:
                 "INSERT INTO messages (id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, "
                 "file_length, raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id, chat_jid) DO NOTHING",
                 (id, chat_jid, sender, content, timestamp, int(is_from_me), media_type, filename, file_length, raw))
+            self._wrote(messages=True)
 
     @contextmanager
     def reader(self):

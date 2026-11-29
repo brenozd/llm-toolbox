@@ -1,6 +1,7 @@
 import os
 import stat
 import tempfile
+import threading
 from pathlib import Path
 
 from _fakes import FakeClient
@@ -209,6 +210,87 @@ def test_check_connection(d):
     assert tools.check_connection(cfg, FakeClient(connected=False))["connected"] is False
 
 
+def test_load_messages_settles_after_quiet_period(d):
+    cfg = make_config(d)
+    store = Store(cfg.data_dir)
+    store.add_message(id="M1", chat_jid=CHAT, sender=CHAT, content="x", timestamp="2024-01-01T10:00:00Z")
+    out = tools.load_messages(store, FakeClient(), timeout_seconds=5, settle_seconds=1)
+    assert out["connected"] is True and out["logged_in"] is True and out["settled"] is True, out
+    assert 1.0 <= out["waited_seconds"] < 5, out
+    assert out["messages_loaded"] == 0, out  # writes from before the call do not count
+    assert out["newest_message_time"] == "2024-01-01T10:00:00Z", out
+    assert out["newest_by_chat"] == [{"jid": CHAT, "name": None, "newest": "2024-01-01T10:00:00Z"}], out
+    assert out["now_utc"].endswith("Z") and "hint" not in out
+    store.close()
+
+
+def test_load_messages_times_out_unsettled(d):
+    cfg = make_config(d)
+    store = Store(cfg.data_dir)
+    stop = threading.Event()
+
+    def writer():
+        i = 0
+        while not stop.is_set():
+            store.add_message(id=f"W{i}", chat_jid=CHAT, sender=CHAT, content="x",
+                              timestamp="2024-01-01T10:00:00Z")
+            i += 1
+            stop.wait(0.1)
+
+    thread = threading.Thread(target=writer, daemon=True)
+    thread.start()
+    try:
+        out = tools.load_messages(store, FakeClient(), timeout_seconds=1, settle_seconds=1)
+    finally:
+        stop.set()
+        thread.join(5)
+    assert out["connected"] is True and out["settled"] is False, out
+    assert out["waited_seconds"] < 1.5, out
+    assert out["messages_loaded"] >= 1, out
+    store.close()
+
+
+def test_load_messages_not_connected_returns_without_raising(d):
+    cfg = make_config(d)
+    store = Store(cfg.data_dir)
+    client = FakeClient(connected=False)
+    out = tools.load_messages(store, client, timeout_seconds=1, settle_seconds=1)
+    assert out["connected"] is False and out["logged_in"] is False and out["settled"] is False, out
+    assert "call whatsapp_load_messages again" in out["hint"], out
+    assert out["newest_message_time"] is None and out["newest_by_chat"] == [], out
+    assert client.wait_args == [1], client.wait_args
+    store.close()
+
+
+def test_load_messages_clamps_args(d):
+    cfg = make_config(d)
+    store = Store(cfg.data_dir)
+    short = FakeClient(connected=False)
+    tools.load_messages(store, short, timeout_seconds=0, settle_seconds=0)
+    assert short.wait_args == [1], short.wait_args
+    huge = FakeClient(connected=False)
+    tools.load_messages(store, huge, timeout_seconds=9999, settle_seconds=9999)
+    assert huge.wait_args == [600], huge.wait_args
+    # settle > timeout is capped at the timeout: an idle store settles after ~1s, not after 999s
+    out = tools.load_messages(store, FakeClient(), timeout_seconds=1, settle_seconds=999)
+    assert out["settled"] is True and out["waited_seconds"] <= 1.5, out
+    store.close()
+
+
+def test_load_messages_requests_history_when_chat_given(d):
+    cfg = make_config(d)
+    store = Store(cfg.data_dir)
+    store.add_message(id="M1", chat_jid=CHAT, sender=CHAT, content="x", timestamp="2024-01-01T10:00:00Z")
+    client = FakeClient()
+    out = tools.load_messages(store, client, timeout_seconds=3, settle_seconds=1, chat_jid=CHAT)
+    assert client.history == (CHAT, "M1", False, 1704103200, 50), client.history
+    assert out["settled"] is True, out
+    # a chat with nothing stored has no anchor: the request_history error is tolerated
+    out = tools.load_messages(store, FakeClient(), timeout_seconds=3, settle_seconds=1, chat_jid="120@g.us")
+    assert out["connected"] is True and out["settled"] is True, out
+    store.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         for fn in (test_check_recipient_and_allowlist, test_resolve_media_containment, test_download_media, test_request_history,
@@ -216,7 +298,9 @@ def main():
                    test_send_message_stores_outgoing,
                    test_send_file_kinds, test_send_audio_message_transcodes_in_tempdir,
                    test_audio_ffmpeg_missing_is_reported, test_send_is_refused_when_disabled,
-                   test_check_connection):
+                   test_check_connection, test_load_messages_settles_after_quiet_period,
+                   test_load_messages_times_out_unsettled, test_load_messages_not_connected_returns_without_raising,
+                   test_load_messages_clamps_args, test_load_messages_requests_history_when_chat_given):
             sub = Path(tmp) / fn.__name__
             sub.mkdir()
             fn(sub)

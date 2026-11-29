@@ -176,6 +176,20 @@ def test_iso_timestamp_helper():
     assert iso_utc(1700000000) == "2023-11-14T22:13:20Z"
 
 
+def test_write_counters():
+    with tempfile.TemporaryDirectory() as d:
+        store = Store(d)
+        assert store.stats() == {"writes": 0, "messages": 0, "last_write": 0.0}
+        store.upsert_chat(f"{PN}@s.whatsapp.net", "Ann")
+        s = store.stats()
+        assert s["writes"] == 1 and s["messages"] == 0 and s["last_write"] > 0, s
+        store.add_message(id="w1", chat_jid=f"{PN}@s.whatsapp.net", sender=f"{PN}@s.whatsapp.net", content="hi",
+                          timestamp="2024-01-01T10:00:00Z")
+        s = store.stats()
+        assert s["writes"] == 2 and s["messages"] == 1, s
+        store.close()
+
+
 if __name__ == "__main__":
     test_add_and_list()
     test_duplicate_id_does_not_overwrite()
@@ -186,4 +200,5 @@ if __name__ == "__main__":
     test_lid_aware_names_and_phones()
     test_get_message_context_and_media_ref()
     test_iso_timestamp_helper()
+    test_write_counters()
     print("ok")

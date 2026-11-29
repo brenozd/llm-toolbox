@@ -72,6 +72,15 @@ def build_server(config: WhatsAppConfig, client_factory: Callable | None = None)
         a = app(ctx)
         return t.check_connection(a.config, a.client)
 
+    @read("Wait until the live client has finished syncing the offline backlog before reading messages: waits for "
+          "the connection, optionally asks the phone for older messages of chat_jid, then until no message was "
+          "written for settle_seconds. settled:true means the base is quiet; retry while it is false. "
+          "timeout_seconds is 1-600, settle_seconds 1-120 (capped at timeout_seconds).")
+    def whatsapp_load_messages(ctx: Context, timeout_seconds: int = 90, settle_seconds: int = 15,
+                               chat_jid: str | None = None) -> dict:
+        a = app(ctx)
+        return t.load_messages(a.store, a.client, timeout_seconds, settle_seconds, chat_jid)
+
     @read("Search non-group contacts by name or phone number (max 50 results).", "contacts")
     def whatsapp_search_contacts(ctx: Context, query: str) -> dict:
         return t.search_contacts(app(ctx).store, query)

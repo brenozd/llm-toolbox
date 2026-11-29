@@ -129,6 +129,56 @@ def get_message_context(store: Store, message_id: str, before: int = 5, after: i
         return r.get_message_context(message_id, before, after, chat_jid)
 
 
+def _clamp(value: int, lo: int, hi: int) -> int:
+    return max(lo, min(int(value), hi))
+
+
+def _freshness(store: Store) -> tuple[str | None, list[dict]]:
+    """Newest stored message overall and the five most recently active chats: how stale the base is."""
+    with store.reader() as r:
+        newest = r.list_messages(None, None, None, None, None, 1, 0)
+        chats = r.list_chats(None, 5, 0, False, "last_active")
+    return (newest[0]["timestamp"] if newest else None,
+            [{"jid": c["jid"], "name": c.get("name"), "newest": c["last_message_time"]} for c in chats])
+
+
+# -- sync
+def load_messages(store: Store, client, timeout_seconds: int = 90, settle_seconds: int = 15,
+                  chat_jid: str | None = None) -> dict:
+    """Wait for the live client to finish syncing the offline backlog before anything is read from the store.
+
+    Settled means no store write (message or history) happened for settle_seconds. Never raises.
+    """
+    timeout = _clamp(timeout_seconds, 1, 600)
+    settle = _clamp(settle_seconds, 1, min(120, timeout))
+    started = time.monotonic()
+    connected = bool(client.wait_connected(timeout))
+    if connected and chat_jid:
+        try:
+            request_history(store, client, chat_jid)
+        except Exception:
+            pass  # best effort: no anchor to page from is not a failure of the settle wait
+    base = store.stats()
+    settled = False
+    while connected:
+        now = time.monotonic()
+        if now - max(store.stats()["last_write"], started) >= settle:
+            settled = True
+            break
+        if now - started >= timeout:
+            break
+        time.sleep(min(1.0, max(0.05, timeout - (now - started))))
+    newest, by_chat = _freshness(store)
+    out = {"connected": connected, "logged_in": bool(client.is_logged_in), "settled": settled,
+           "waited_seconds": round(time.monotonic() - started, 1),
+           "messages_loaded": store.stats()["messages"] - base["messages"],
+           "now_utc": iso_utc(time.time()), "newest_message_time": newest, "newest_by_chat": by_chat}
+    if not connected:
+        out["hint"] = ("not connected yet: the client connects on start and the offline backlog arrives over "
+                       "minutes; call whatsapp_load_messages again in a few seconds")
+    return out
+
+
 # -- media
 def download_media(config: WhatsAppConfig, store: Store, client, message_id: str, chat_jid: str) -> dict:
     if not message_id or not chat_jid:

@@ -145,6 +145,7 @@ connection per linked device.
 | Tool | Description |
 |---|---|
 | `whatsapp_check_connection` | Is WhatsApp connected and the device still paired? |
+| `whatsapp_load_messages` | Wait until the client finished syncing the offline backlog (`settled: true`) before reading anything else |
 | `whatsapp_search_contacts` | Find contacts by name or phone number |
 | `whatsapp_list_chats` | List chats, optionally filtered, sorted by activity or name |
 | `whatsapp_get_chat` | Get one chat by JID |
