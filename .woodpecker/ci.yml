@@ -40,6 +40,7 @@ steps:
     commands:
       - *uv-path
       # Pure tests only: no subprocesses, no network, no Docker.
+      - apt-get update -qq && apt-get install -y -qq --no-install-recommends libmagic1 >/dev/null
       - uv run --no-sync pytest -q -m 'not integration and not live'
 
   test-integration:
@@ -48,6 +49,7 @@ steps:
     commands:
       - *uv-path
       # Stdio MCP handshakes against local fake HTTP upstreams, CLI subprocesses and lazy shim.
+      - apt-get update -qq && apt-get install -y -qq --no-install-recommends libmagic1 >/dev/null
       - uv run --no-sync pytest -q -m integration
 
   build:
