@@ -5,12 +5,11 @@ lists, configures, probes and starts the servers over stdio, with a lazy-loading
 containers. Per-server docs are in `docs/servers/`; code rules in `CODE_GUIDELINES.md`.
 
 ## Status
-The monorepo migration is in progress: the package scaffold, the CLI, the config/registry layer,
-the lazy stdio shim and the first two migrated servers (`woodpecker`, `vikunja`) live under
-`src/llm_toolbox/` with their configs in `docs/servers/`. The remaining servers (`actual-budget`,
-`whatsapp`, `audio-transcribe`, `document-ocr`, `storyboard-video`) are still in `servers/` and
-move in later waves. Their Docker build pipelines stay in `.woodpecker/build.yaml`; the package
-gates run in `.woodpecker/ci.yml`.
+The package migration has moved all seven servers (`actual-budget`, `woodpecker`, `vikunja`,
+`whatsapp`, `audio-transcribe`, `document-ocr`, `storyboard-video`) under
+`src/llm_toolbox/servers/` with their docs and example configs in `docs/servers/`; one
+`docker/Dockerfile` builds the `slim` and `media` targets. The package gates run in
+`.woodpecker/ci.yml`; the image build pipeline is in `.woodpecker/build.yaml`.
 
 ## Stack
 - Python 3.14 (`>=3.14`), `hatchling`, `src/` layout, `uv` (or `hatch` dev env).
@@ -41,8 +40,8 @@ gates run in `.woodpecker/ci.yml`.
   timeout explicitly.
 - New non-trivial logic gets a test. Unit tests are pure; anything spawning subprocesses, stdio MCP
   servers or fake HTTP upstreams is marked `integration`. Never hit the real network in tests.
-- Small, verified diffs; no abstraction the docs do not ask for. Do not touch `servers/`,
-  `scripts/release.py`, `plugin.json`, `pi-mcp.json`, Dockerfiles or `README`/`INSTALL` unless the
+- Small, verified diffs; no abstraction the docs do not ask for. Do not touch `docker/`,
+  `scripts/release.py`, `plugin.json`, `pi-mcp.json` or `README`/`INSTALL` unless the
   task says so.
 
 ## Commands
