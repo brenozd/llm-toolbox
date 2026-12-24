@@ -1,0 +1,9 @@
+{
+  "STORYBOARD_WORK": "/work",
+  "STORYBOARD_REPO": "/repo",
+  "STORYBOARD_MUSIC_DIR": "/music",
+  "STORYBOARD_SFX_DIR": "/sfx",
+  "STORYBOARD_TTS_BIN": "/opt/pocket-tts/pocket-tts",
+  "STORYBOARD_TTS_HOME": "/opt/hf",
+  "STORYBOARD_ALLOW_EXEC": "0"
+}
