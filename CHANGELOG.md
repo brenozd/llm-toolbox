@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-24
+
+### Fixed
+- `woodpecker_server_info` no longer fails on the plain-text `/version` and `/healthz` responses.
+- CI: explicit memory limits on the typecheck and test steps (Kubernetes backend OOM kills), and
+  images are built only after the `ci` workflow passes.
+
 ## [3.0.0] - 2026-12-24
 
 ### Changed

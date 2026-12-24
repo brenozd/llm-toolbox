@@ -350,7 +350,7 @@ class ReleaseBumpTest(unittest.TestCase):
         self.mod = load_module(RELEASE, "release")
 
     def test_version_comes_from_the_package_init(self):
-        self.assertEqual(self.mod.current_version(ROOT), "3.0.0")
+        self.assertEqual(self.mod.current_version(ROOT), "3.0.1")
         self.assertEqual(self.mod.VERSION_SOURCE, "src/llm_toolbox/__init__.py")
 
     def test_bump_levels(self):

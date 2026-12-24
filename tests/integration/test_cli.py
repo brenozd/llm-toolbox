@@ -30,7 +30,7 @@ for line in sys.stdin:
 def test_version(run_cli):
     res = run_cli("--version")
     assert res.returncode == 0
-    assert "3.0.0" in res.stdout
+    assert "3.0.1" in res.stdout
 
 
 def test_mcp_list_json_lists_all_seven(run_cli):

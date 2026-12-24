@@ -36,7 +36,7 @@ EXPECTED_EXTRAS = {
 def test_all_seven_servers_registered():
     assert {spec.name for spec in registry.SERVERS} == EXPECTED_NAMES
     assert set(registry.BY_NAME) == EXPECTED_NAMES
-    assert __version__ == "3.0.0"
+    assert __version__ == "3.0.1"
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED_NAMES))
