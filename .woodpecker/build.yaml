@@ -4,6 +4,10 @@
 #   audio    - the audio-transcribe server
 #   media    - the storyboard-video server (Chromium, static ffmpeg, Pocket TTS and baked weights)
 # All targets live in docker/Dockerfile; versions come from src/llm_toolbox/__init__.py.
+# Runs after the `ci` workflow: building images next to the uv gates on one agent OOM-killed
+# typecheck (exit 137, pipelines 108-111), and images should not ship from a red CI.
+depends_on: [ci]
+
 steps:
   - name: plugin-test
     image: python:3.14-slim
