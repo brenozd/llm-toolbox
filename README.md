@@ -51,7 +51,7 @@ Install the CLI on the host (the plugin's lazy wrapper needs it; Docker is still
 servers):
 
 ```bash
-uv tool install git+https://git.bzd.gg/BZD/llm-toolbox@v3.0.2
+uv tool install git+https://git.bzd.gg/BZD/llm-toolbox@v3.0.3
 ```
 
 If the Forgejo PyPI registry is enabled, `uv tool install --index https://git.bzd.gg/api/packages/BZD/pypi/simple llm-toolbox`
@@ -77,7 +77,7 @@ MCP clients are in [INSTALL.md](INSTALL.md).
 
 | Image | Targets | Version |
 | --- | --- | --- |
-| [`harbor.bzd.gg/bzd/llm-toolbox`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/llm-toolbox) | `slim`, `whatsapp`, `audio`, `media` (plus `<target>-<version>`) | `3.0.2` |
+| [`harbor.bzd.gg/bzd/llm-toolbox`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/llm-toolbox) | `slim`, `whatsapp`, `audio`, `media` (plus `<target>-<version>`) | `3.0.3` |
 
 ## Servers
 

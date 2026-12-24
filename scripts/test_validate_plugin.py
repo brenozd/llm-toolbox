@@ -344,13 +344,20 @@ class PiMcpTest(unittest.TestCase):
         self.assertTrue(command.endswith(f"{IMAGE} mcp start storyboard-video"), command)
         self.assertNotIn("--lazy", command)
 
+    def test_config_mounted_servers_run_as_host_user_except_whatsapp(self):
+        args = ["docker", "run", "-i", "--rm", "-v", "${HOME}/c.json:/config/config.json:ro", IMAGE]
+        plugin = {"mcpServers": {n: {"command": args[0], "args": args[1:]} for n in ("woodpecker", "whatsapp")}}
+        out = self.mod.pi_mcp(plugin)["mcpServers"]
+        self.assertIn('--user "$(id -u):$(id -g)"', out["woodpecker"]["args"][1])
+        self.assertNotIn("--user", out["whatsapp"]["args"][1])
+
 
 class ReleaseBumpTest(unittest.TestCase):
     def setUp(self):
         self.mod = load_module(RELEASE, "release")
 
     def test_version_comes_from_the_package_init(self):
-        self.assertEqual(self.mod.current_version(ROOT), "3.0.2")
+        self.assertEqual(self.mod.current_version(ROOT), "3.0.3")
         self.assertEqual(self.mod.VERSION_SOURCE, "src/llm_toolbox/__init__.py")
 
     def test_bump_levels(self):

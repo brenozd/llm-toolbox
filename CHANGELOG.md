@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-12-24
+
+### Fixed
+- `scripts/release.py` generates `pi-mcp.json` with `--user "$(id -u):$(id -g)"` for config-mounted
+  servers (except whatsapp); 3.0.2 dropped it on regeneration, so 0600 configs were unreadable.
+
 ## [3.0.2] - 2026-12-24
 
 ### Fixed

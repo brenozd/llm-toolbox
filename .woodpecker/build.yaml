@@ -36,7 +36,7 @@ steps:
       target: slim
       platforms: linux/amd64
       provenance: false
-      tags: [slim, "slim-3.0.2", "sha-${CI_COMMIT_SHA}"]
+      tags: [slim, "slim-3.0.3", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
@@ -57,7 +57,7 @@ steps:
       target: whatsapp
       platforms: linux/amd64
       provenance: false
-      tags: [whatsapp, "whatsapp-3.0.2", "sha-${CI_COMMIT_SHA}"]
+      tags: [whatsapp, "whatsapp-3.0.3", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
@@ -78,7 +78,7 @@ steps:
       target: audio
       platforms: linux/amd64
       provenance: false
-      tags: [audio, "audio-3.0.2", "sha-${CI_COMMIT_SHA}"]
+      tags: [audio, "audio-3.0.3", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
@@ -99,7 +99,7 @@ steps:
       target: media
       platforms: linux/amd64
       provenance: false
-      tags: [media, "media-3.0.2", "sha-${CI_COMMIT_SHA}"]
+      tags: [media, "media-3.0.3", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master

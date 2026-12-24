@@ -107,7 +107,7 @@ def skill_metadata(text: str, version: str) -> str:
 
 
 def quote(arg: str) -> str:
-    return f'"{arg}"' if "${" in arg else shlex.quote(arg)
+    return f'"{arg}"' if "${" in arg or "$(" in arg else shlex.quote(arg)
 
 
 def real_argv(entry: dict) -> list[str]:
@@ -122,7 +122,12 @@ def pi_mcp(plugin: dict) -> dict:
     """Pi expands no shell variables in args, so run docker through ``sh -c``."""
     servers = {}
     for name, entry in plugin["mcpServers"].items():
-        cmd = " ".join(quote(a) for a in real_argv(entry))
+        argv = real_argv(entry)
+        # The image user is not the host user, so a 0600 config mount is unreadable without --user.
+        # whatsapp is skipped: it writes a /data volume whose ownership is not the host user's.
+        if name != "whatsapp" and argv[:2] == ["docker", "run"] and "--rm" in argv and any("/config/config.json" in a for a in argv):
+            argv[argv.index("--rm") + 1 : argv.index("--rm") + 1] = ["--user", "$(id -u):$(id -g)"]
+        cmd = " ".join(quote(a) for a in argv)
         servers[name] = {"command": "sh", "args": ["-c", f"exec {cmd}"]}
     return {"mcpServers": servers}
 
