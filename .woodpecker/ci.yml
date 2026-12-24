@@ -16,7 +16,7 @@ steps:
       - &uv-path 'export PATH="$CI_WORKSPACE/.ci/venv/bin:$PATH" UV_CACHE_DIR="$CI_WORKSPACE/.uv-cache"'
       - pip install --no-cache-dir "uv==0.14.0"
       # dependency-groups dev includes ruff, mypy, pytest, pytest-cov, respx, pre-commit, commitizen
-      - uv sync --frozen --python python3
+      - uv sync --frozen --all-extras --python python3
       # hatch equivalent: pip install "hatch==1.18.2" && hatch env create dev
 
   lint:
