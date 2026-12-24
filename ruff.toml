@@ -1,0 +1,52 @@
+line-length = 120
+target-version = "py314"
+extend-exclude = [".hatch", ".venv", ".ci", "servers", "scripts", "skills", "reviews", "extensions", "docs"]
+
+[lint]
+select = [
+    "ALL", # include all the rules, including new ones
+]
+ignore = [
+    #### modules
+    "COM", # flake8-commas
+    "CPY", # missing copyright header (no header policy in this project)
+    "C90", # mccabe complexity
+    "DJ",  # django
+    "EXE", # flake8-executable
+    "T10", # debugger
+    "TID", # flake8-tidy-imports
+    "TC",  # type-checking imports
+
+    #### specific rules
+    # ignore missing docs for classes, modules, methods and etc
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    "D105",
+    "D106",
+    "D107",
+    # ignore one-line doc string
+    "D203",   # incompatible with D211
+    "D200",
+    "D205",
+    "D212",
+    "D400",
+    "D401",
+    "D415",
+    "E402",   # module import not at top of file
+    "N818",   # domain exceptions are named for the condition (ConfigError), not *Error
+    "PLR0912", # wire-format and menu state machines are branchy by nature
+    "PLR0915",
+    "E501",   # line too long
+    "TD002",  # missing todo author
+    "TD003",  # missing todo link
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["ANN", "ARG", "SLF001", "PT009", "PT015", "PT017", "PT018", "B011", "EM101", "EM102", "TRY003", "TRY301", "S101", "S105", "S106", "S603", "S607", "S608", "INP001", "PLR2004", "PLR0913", "PLR0917", "FBT001", "FBT002", "FBT003", "PTH", "T201", "RUF012", "PLW1510", "SIM105", "PLC0415"] # pytest fixtures, ported unittest asserts and subprocess harnesses are fine in tests # asserts, magic status codes and fixture-only args are fine in tests
+"scripts/**" = ["INP001", "ANN", "D", "S603", "S607"]
+"src/llm_toolbox/cli.py" = ["T201"] # a CLI writes its output with print
+"src/llm_toolbox/servers/**" = ["PLR0913", "PLR0917", "FBT001"] # MCP tool wrappers mirror the public tool schema
+"src/llm_toolbox/lazy.py" = ["PTH"] # the shim uses low-level os primitives for 0600 atomic cache files

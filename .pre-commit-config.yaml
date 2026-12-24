@@ -10,6 +10,7 @@ repos:
     rev: v2.4.1
     hooks:
     - id: codespell
+      # Legacy Portuguese text in skills/ and servers/ uses these words; do not flag them.
       args: [-L, "actualpy,meu,te,oficial,erro,fo,nd,handel,anull,anullsrc,fase,fases,comando,dito,expresso,copie,separe,responde,vai,lits,argumentos,instale,pares,nome,smll,limite,colapse,falso,ser,formate,repete,classe,atual,nomes,eles,leve,ignora,variante,registre,itens,controle,erros,comandos,caracteres,validade,avance"]
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v4.8.2
@@ -21,11 +22,16 @@ repos:
     rev: v8.27.0
     hooks:
       - id: gitleaks
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.10
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
   - repo: local
     hooks:
-      - id: release-sync
-        name: link MCP/skill/plugin versions (bump + derive)
-        entry: scripts/release.py amend
-        language: script
-        stages: [post-commit]  # needs the final message: feat -> minor, ! -> major, else patch
-        always_run: true
+      - id: mypy
+        name: mypy (uv run mypy)
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types: [python]

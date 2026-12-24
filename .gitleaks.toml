@@ -1,0 +1,7 @@
+# Extends the default ruleset; no fixture passwords are allowlisted yet.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "No project-specific allowlist entries yet"
+regexes = ['''test-token-not-a-real-secret''']

@@ -28,3 +28,13 @@ servers/*/data/
 skills/openscad-part/**/out/
 skills/openscad-part/**/*.stl
 skills/openscad-part/**/*.png
+
+# local tooling caches and ephemeral artifacts
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+.venv/
+.dev/

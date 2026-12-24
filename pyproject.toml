@@ -39,6 +39,19 @@ all = [
     "playwright==1.64.1",
 ]
 
+[dependency-groups]
+dev = [
+    "commitizen>=4.8,<5",
+    "mypy>=1.15",
+    "pre-commit>=4",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6",
+    "pytest-mock>=3.14",
+    "respx>=0.22",
+    "ruff>=0.14",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -48,3 +61,65 @@ path = "src/llm_toolbox/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llm_toolbox"]
+
+[tool.hatch.envs.dev]
+python = "3.14"
+dependencies = [
+    "commitizen>=4.8,<5",
+    "mypy>=1.15",
+    "pre-commit>=4",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6",
+    "pytest-mock>=3.14",
+    "respx>=0.22",
+    "ruff>=0.14",
+]
+
+[tool.hatch.envs.dev.scripts]
+lint = "ruff check ."
+fmt = "ruff format ."
+typecheck = "mypy"
+test = "pytest"
+unit = "pytest -m 'not integration and not live'"
+integration = "pytest -m integration"
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "src"
+packages = ["llm_toolbox"]
+
+[[tool.mypy.overrides]]
+module = [
+    "actualpy.*",
+    "av.*",
+    "huggingface_hub.*",
+    "neonize.*",
+    "onnxruntime.*",
+    "playwright.*",
+    "pypdfium2.*",
+    "rapidocr.*",
+    "segno.*",
+    "transcribe_cpp.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+markers = [
+    "live: hits a real external service (network, real WhatsApp/Docker); skipped by default",
+    "integration: spawns subprocesses/stdio MCP servers or uses local fake upstreams",
+]
+
+[tool.coverage.run]
+source = ["src/llm_toolbox"]
+
+[tool.coverage.report]
+show_missing = true
+# Highest passing multiple of 5 measured on the full suite.
+fail_under = 90
