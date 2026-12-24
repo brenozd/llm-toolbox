@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for llm_toolbox.lazy (moved verbatim from scripts/lazy-mcp.py).
+"""
+Tests for llm_toolbox.lazy (moved verbatim from scripts/lazy-mcp.py).
 
 The shim runs as a real subprocess and is driven over stdio. `docker` on PATH is a
 throwaway wrapper that execs this same file in `--fake-child` mode: a tiny MCP
@@ -7,7 +8,7 @@ server that appends one line per start to a counter file (so a test can assert h
 many containers were really started) and whose behaviour is switched by a flag file
 (die mid-call, exit on start, refuse the handshake, changed tool list).
 """
-import importlib.util
+
 import json
 import os
 import pathlib
@@ -20,6 +21,10 @@ import time
 import unittest
 from unittest import mock
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 SHIM_MODULE = "llm_toolbox.lazy"
 IMAGE = "harbor.bzd.gg/bzd/demo-mcp"
 TOOLS = [
@@ -27,7 +32,8 @@ TOOLS = [
     {"name": "sleep", "description": "sleep", "inputSchema": {"type": "object"}},
     {"name": "die", "description": "die", "inputSchema": {"type": "object"}},
 ]
-TOOLS_V2 = TOOLS + [
+TOOLS_V2 = [
+    *TOOLS,
     {"name": "added", "description": "later", "inputSchema": {"type": "object"}},
 ]
 
@@ -40,6 +46,7 @@ def _write(msg):
 def load_shim():
     """The shim module loaded in-process, for the white-box tests (no subprocess)."""
     import importlib
+
     return importlib.import_module(SHIM_MODULE)
 
 
@@ -65,8 +72,8 @@ def fake_child() -> int:
         return 3
     tools = TOOLS_V2 if mode == "tools-v2" else TOOLS
     sleep_for = float(os.environ.get("FAKE_SLEEP") or 0)
-    for line in sys.stdin:
-        line = line.strip()
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
         if not line:
             continue
         msg = json.loads(line)
@@ -78,14 +85,12 @@ def fake_child() -> int:
             continue
         if method == "initialize":
             if mode == "fail-init":  # start fine, then refuse the handshake and stay up
-                _write({"jsonrpc": "2.0", "id": rid,
-                        "error": {"code": -32603, "message": "handshake refused"}})
+                _write({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "handshake refused"}})
                 continue
             params = msg.get("params") or {}
             result = {
                 "protocolVersion": params.get("protocolVersion", "2024-11-05"),
-                "capabilities": {"tools": {"listChanged": False}, "resources": {},
-                                 "prompts": {}},
+                "capabilities": {"tools": {"listChanged": False}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "fake", "version": "1.0.0"},
             }
         elif method == "tools/list":
@@ -105,8 +110,7 @@ def fake_child() -> int:
                 time.sleep(sleep_for)
             result = {"content": [{"type": "text", "text": f"{name} done"}]}
         else:
-            _write({"jsonrpc": "2.0", "id": rid,
-                    "error": {"code": -32601, "message": "no such method"}})
+            _write({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no such method"}})
             continue
         _write({"jsonrpc": "2.0", "id": rid, "result": result})
     return 0
@@ -115,8 +119,7 @@ def fake_child() -> int:
 class Harness:
     """One shim process talking MCP over pipes to the fake child."""
 
-    def __init__(self, tmp: pathlib.Path, image: str = f"{IMAGE}:1.0",
-                 idle=None, env=None) -> None:
+    def __init__(self, tmp: pathlib.Path, image: str = f"{IMAGE}:1.0", idle=None, env=None) -> None:
         self.tmp = tmp
         self.image = image
         self.idle = idle
@@ -157,21 +160,27 @@ class Harness:
         env.update({k: str(v) for k, v in self.extra_env.items()})
         return env
 
-    def start(self, refresh: bool = False) -> "Harness":
+    def start(self, refresh: bool = False) -> Harness:
         args = [sys.executable, "-I", "-m", SHIM_MODULE, "--name", "demo"]
         if refresh:
             args.append("--refresh")
         args += ["--", "docker", "run", "-i", "--rm", self.image]
-        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, bufsize=1,
-                                     env=self.env())
+        self.proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=self.env(),
+        )
         threading.Thread(target=self._read_out, daemon=True).start()
         threading.Thread(target=self._read_err, daemon=True).start()
         return self
 
     def _read_out(self) -> None:
-        for line in self.proc.stdout:
-            line = line.strip()
+        for raw_line in self.proc.stdout:
+            line = raw_line.strip()
             if not line:
                 continue
             try:
@@ -196,7 +205,8 @@ class Harness:
             try:
                 msg = self._inbox.get(timeout=left)
             except queue.Empty:
-                raise AssertionError(f"timeout waiting for id={rid!r}; stderr={self.stderr}")
+                msg = f"timeout waiting for id={rid!r}; stderr={self.stderr}"
+                raise AssertionError(msg) from None
             if msg.get("id") == rid and "method" not in msg:
                 return msg
             self.seen.append(msg)
@@ -209,9 +219,11 @@ class Harness:
         return self.wait(rid, timeout)
 
     def initialize(self, rid=1) -> dict:
-        res = self.request(rid, "initialize", {
-            "protocolVersion": "2024-11-05", "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1"}})
+        res = self.request(
+            rid,
+            "initialize",
+            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+        )
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return res
 
@@ -250,12 +262,26 @@ class Harness:
         """A cache file as another shim entry would have written it."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         path = self.cache_dir / filename
-        path.write_text(json.dumps({
-            "schema": 1, "name": entry, "image": f"{IMAGE}:0.9", "saved": 0,
-            "initialize": {"protocolVersion": "2024-11-05", "capabilities": {},
-                           "serverInfo": {"name": entry, "version": "0.9"}},
-            "tools": [], "resources": None, "resourceTemplates": None, "prompts": None,
-        }), encoding="utf-8")
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "name": entry,
+                    "image": f"{IMAGE}:0.9",
+                    "saved": 0,
+                    "initialize": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "serverInfo": {"name": entry, "version": "0.9"},
+                    },
+                    "tools": [],
+                    "resources": None,
+                    "resourceTemplates": None,
+                    "prompts": None,
+                }
+            ),
+            encoding="utf-8",
+        )
         return path
 
     def stop(self, timeout: float = 25.0):
@@ -286,9 +312,26 @@ class Harness:
 
     def refresh(self) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [sys.executable, "-I", "-m", SHIM_MODULE, "--name", "demo", "--refresh",
-             "--", "docker", "run", "-i", "--rm", self.image],
-            capture_output=True, text=True, timeout=60, check=False, env=self.env(),
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                SHIM_MODULE,
+                "--name",
+                "demo",
+                "--refresh",
+                "--",
+                "docker",
+                "run",
+                "-i",
+                "--rm",
+                self.image,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env=self.env(),
         )
 
 
@@ -322,7 +365,7 @@ class LazyShimTest(unittest.TestCase):
         for harness in self.harnesses:
             try:
                 harness.kill()
-            except (OSError, subprocess.TimeoutExpired):
+            except OSError, subprocess.TimeoutExpired:
                 pass
         self._tmp.cleanup()
 
@@ -354,8 +397,7 @@ class LazyShimTest(unittest.TestCase):
         self.assertEqual(data["schema"], 1)
         self.assertEqual(data["name"], "demo")
         self.assertEqual(data["image"], f"{IMAGE}:1.0")
-        self.assertEqual([t["name"] for t in data["tools"]],
-                         [t["name"] for t in TOOLS])
+        self.assertEqual([t["name"] for t in data["tools"]], [t["name"] for t in TOOLS])
         self.assertEqual(data["resources"][0]["uri"], "file:///one")
         self.assertEqual(data["prompts"], [{"name": "p"}])
         self.assertNotIn("nextCursor", data["tools"])
@@ -369,11 +411,9 @@ class LazyShimTest(unittest.TestCase):
         self.assertEqual(init["result"]["serverInfo"]["name"], "fake")
         self.assertTrue(init["result"]["capabilities"]["tools"]["listChanged"])
         listed = harness.request(2, "tools/list")
-        self.assertEqual([t["name"] for t in listed["result"]["tools"]],
-                         [t["name"] for t in TOOLS])
+        self.assertEqual([t["name"] for t in listed["result"]["tools"]], [t["name"] for t in TOOLS])
         self.assertEqual(harness.request(3, "ping")["result"], {})
-        self.assertEqual(harness.request(4, "resources/list")["result"]["resources"][0]["name"],
-                         "one")
+        self.assertEqual(harness.request(4, "resources/list")["result"]["resources"][0]["name"], "one")
         self.assertEqual(harness.starts(), before)
         self.assertEqual(harness.stop(), 0)
 
@@ -395,8 +435,9 @@ class LazyShimTest(unittest.TestCase):
         before = harness.starts()
         harness.initialize()
         for rid in range(1, 6):
-            harness.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
-                          "params": {"name": "sleep", "arguments": {}}})
+            harness.send(
+                {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": "sleep", "arguments": {}}}
+            )
         for rid in range(1, 6):
             self.assertEqual(harness.wait(rid)["id"], rid)
         self.assertEqual(harness.starts(), before + 1)
@@ -418,8 +459,7 @@ class LazyShimTest(unittest.TestCase):
     def test_inflight_call_survives_idle_stop(self) -> None:
         harness = self.warm(idle=1, env={"FAKE_SLEEP": "2"})
         harness.initialize()
-        harness.send({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-                      "params": {"name": "sleep", "arguments": {}}})
+        harness.send({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "sleep", "arguments": {}}})
         time.sleep(1.5)
         pid = harness.pids()[-1]
         self.assertTrue(alive(pid), "the idle watcher killed an in-flight call")
@@ -468,8 +508,7 @@ class LazyShimTest(unittest.TestCase):
         harness.set_mode("tools-v2")
         harness.initialize()
         harness.call(2, "echo")
-        self.assertTrue(wait_until(lambda: harness.notifications(), timeout=10),
-                        "no notifications/tools/list_changed")
+        self.assertTrue(wait_until(harness.notifications, timeout=10), "no notifications/tools/list_changed")
         files = harness.cache_files()
         data = json.loads(files[0].read_text(encoding="utf-8"))
         self.assertIn("added", [t["name"] for t in data["tools"]])
@@ -479,12 +518,13 @@ class LazyShimTest(unittest.TestCase):
         harness = self.warm()
         harness.initialize()
         harness.call(2, "echo")  # the child is up now
-        harness.send({"jsonrpc": "2.0", "method": "notifications/cancelled",
-                      "params": {"requestId": 99, "reason": "test"}})
+        harness.send(
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99, "reason": "test"}}
+        )
         found = wait_until(
-            lambda: [ln for ln in harness.note_lines()
-                     if ln.startswith("notifications/cancelled") and "99" in ln],
-            timeout=10)
+            lambda: [ln for ln in harness.note_lines() if ln.startswith("notifications/cancelled") and "99" in ln],
+            timeout=10,
+        )
         self.assertTrue(found, f"cancelled never reached the child: {harness.note_lines()}")
         self.assertEqual(harness.stop(), 0)
 
@@ -513,7 +553,7 @@ class LazyShimTest(unittest.TestCase):
         sibling = harness.write_cache("demo-exec-1.0.json", "demo-exec")
         harness.start()
         self.assertIn("result", harness.initialize())
-        self.assertTrue(wait_until(lambda: (harness.cache_dir / "demo-1.0.json").exists()))
+        self.assertTrue(wait_until((harness.cache_dir / "demo-1.0.json").exists))
         self.assertTrue(sibling.exists(), "the sibling entry lost its cache")
         self.assertEqual(json.loads(sibling.read_text(encoding="utf-8"))["name"], "demo-exec")
         self.assertEqual(harness.stop(), 0)
@@ -523,7 +563,7 @@ class LazyShimTest(unittest.TestCase):
         old = harness.write_cache("demo-0.9.json", "demo")
         harness.start()
         self.assertIn("result", harness.initialize())
-        self.assertTrue(wait_until(lambda: (harness.cache_dir / "demo-1.0.json").exists()))
+        self.assertTrue(wait_until((harness.cache_dir / "demo-1.0.json").exists))
         self.assertFalse(old.exists(), "the cache of the previous tag was kept")
         self.assertEqual(harness.stop(), 0)
 
@@ -535,8 +575,7 @@ class LazyShimTest(unittest.TestCase):
         self.assertEqual(failed["error"]["code"], -32603)
         self.assertEqual(harness.starts(), 1)
         pid = harness.pids()[-1]
-        self.assertIsNotNone(wait_until(lambda: not alive(pid), timeout=10),
-                            "the child survived a failed handshake")
+        self.assertIsNotNone(wait_until(lambda: not alive(pid), timeout=10), "the child survived a failed handshake")
         harness.set_mode("")
         self.assertEqual(harness.call(2, "echo")["result"]["content"][0]["text"], "echo done")
         self.assertNotEqual(harness.pids()[-1], pid)
@@ -549,8 +588,7 @@ class LazyShimTest(unittest.TestCase):
         failed = harness.call(2, "echo")
         self.assertEqual(failed["error"]["code"], -32603)
         pid = harness.pids()[-1]
-        self.assertIsNotNone(wait_until(lambda: not alive(pid), timeout=10),
-                            "the child survived a failed handshake")
+        self.assertIsNotNone(wait_until(lambda: not alive(pid), timeout=10), "the child survived a failed handshake")
         harness.set_mode("")
         self.assertEqual(harness.call(3, "echo")["result"]["content"][0]["text"], "echo done")
         self.assertNotEqual(harness.pids()[-1], pid)
@@ -576,7 +614,7 @@ class LazyShimTest(unittest.TestCase):
 
         def flush_finished_first(msg, raw, start):
             shim.state = "running"  # the flush drained the queue between the check and here
-            return queue_it(msg, raw, start)
+            return queue_it(msg, raw, start=start)
 
         shim._enqueue = flush_finished_first
         shim._forward({"jsonrpc": "2.0", "id": 5, "method": "tools/call"}, '{"id":5}')
@@ -597,8 +635,7 @@ class LazyShimTest(unittest.TestCase):
 
         def stop_with_a_late_request(reason="idle"):
             # lands in the window between the queue drain and the state reset
-            shim.queue.append(({"jsonrpc": "2.0", "id": 99, "method": "tools/call"},
-                               '{"id":99}'))
+            shim.queue.append(({"jsonrpc": "2.0", "id": 99, "method": "tools/call"}, '{"id":99}'))
             return stop_child(reason)
 
         shim._stop_child = stop_with_a_late_request
@@ -623,13 +660,13 @@ class LazyShimTest(unittest.TestCase):
         shim._from_child({"jsonrpc": "2.0", "id": mod.INTERNAL + "7", "result": {}}, "late")
         self.assertEqual(forwarded, [], "a late handshake answer reached the client")
         # a client id that only shares the prefix still belongs to the client
-        shim._from_child({"jsonrpc": "2.0", "id": mod.INTERNAL + "client-7", "result": {}},
-                         "client")
+        shim._from_child({"jsonrpc": "2.0", "id": mod.INTERNAL + "client-7", "result": {}}, "client")
         self.assertEqual(forwarded, ["client"])
 
     def test_help_exits_zero(self) -> None:
-        out = subprocess.run([sys.executable, "-I", "-m", SHIM_MODULE, "--help"],
-                             capture_output=True, text=True, check=False)
+        out = subprocess.run(
+            [sys.executable, "-I", "-m", SHIM_MODULE, "--help"], capture_output=True, text=True, check=False
+        )
         self.assertEqual(out.returncode, 0)
         self.assertIn("--name", out.stdout)
 

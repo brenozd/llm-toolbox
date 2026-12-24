@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 import json
 import sys
 from pathlib import Path
@@ -35,23 +39,34 @@ def test_mcp_list_json_lists_all_seven(run_cli):
     rows = json.loads(res.stdout)
     names = {row["name"] for row in rows}
     assert names == {
-        "actual-budget", "woodpecker", "vikunja", "whatsapp",
-        "audio-transcribe", "document-ocr", "storyboard-video",
+        "actual-budget",
+        "woodpecker",
+        "vikunja",
+        "whatsapp",
+        "audio-transcribe",
+        "document-ocr",
+        "storyboard-video",
     }
     by_name = {row["name"]: row for row in rows}
     assert by_name["whatsapp"]["lazy_idle_seconds"] == 0
     assert by_name["woodpecker"]["extra_installed"] is True
     for row in rows:
-        assert set(row) >= {"name", "module", "extra", "extra_installed", "config",
-                            "lazy_idle_seconds"}
+        assert set(row) >= {"name", "module", "extra", "extra_installed", "config", "lazy_idle_seconds"}
         assert set(row["config"]) == {"path", "exists", "valid", "error"}
 
 
 def test_mcp_list_plain(run_cli):
     res = run_cli("mcp", "list")
     assert res.returncode == 0
-    for name in ("actual-budget", "woodpecker", "vikunja", "whatsapp",
-                 "audio-transcribe", "document-ocr", "storyboard-video"):
+    for name in (
+        "actual-budget",
+        "woodpecker",
+        "vikunja",
+        "whatsapp",
+        "audio-transcribe",
+        "document-ocr",
+        "storyboard-video",
+    ):
         assert name in res.stdout
 
 
@@ -79,12 +94,14 @@ def test_config_redacts_woodpecker_token(run_cli, temp_config):
 
 
 def test_config_redacts_actual_secrets(run_cli, temp_config):
-    path = temp_config({
-        "server_url": "https://actual.example",
-        "password": "hunter2",
-        "file": "budget.zip",
-        "encryption_password": "enc-secret",
-    })
+    path = temp_config(
+        {
+            "server_url": "https://actual.example",
+            "password": "hunter2",
+            "file": "budget.zip",
+            "encryption_password": "enc-secret",
+        }
+    )
     res = run_cli("config", "actual-budget", env={"ACTUAL_MCP_CONFIG": str(path)})
     assert res.returncode == 0, res.stderr
     assert "hunter2" not in res.stdout
@@ -97,8 +114,7 @@ def test_config_redacts_actual_secrets(run_cli, temp_config):
 
 
 def test_config_missing_file(run_cli):
-    res = run_cli("config", "woodpecker",
-                  env={"WOODPECKER_MCP_CONFIG": "/nonexistent/config.json"})
+    res = run_cli("config", "woodpecker", env={"WOODPECKER_MCP_CONFIG": "/nonexistent/config.json"})
     assert res.returncode == 1
     data = json.loads(res.stdout)
     assert data["valid"] is False
@@ -145,8 +161,7 @@ def test_doctor_json(run_cli, temp_config):
 
 def test_doctor_probe_woodpecker(run_cli, temp_config):
     cfg = temp_config({"base_url": "https://woodpecker.example", "token": "tok"})
-    res = run_cli("doctor", "--json", "--probe",
-                  env={"WOODPECKER_MCP_CONFIG": str(cfg)}, timeout=120)
+    res = run_cli("doctor", "--json", "--probe", env={"WOODPECKER_MCP_CONFIG": str(cfg)}, timeout=120)
     assert res.returncode == 0, res.stderr
     rows = {row["name"]: row for row in json.loads(res.stdout)}
     probe = rows["woodpecker"]["probe"]
@@ -160,9 +175,16 @@ def test_lazy_start_uses_child_argv_and_writes_cache(run_cli, tmp_path):
     child.write_text(FAKE_CHILD)
     cache_dir = tmp_path / "cache"
     res = run_cli(
-        "mcp", "start", "woodpecker", "--lazy", "--refresh", "--",
-        sys.executable, str(child),
-        env={"LAZY_MCP_CACHE_DIR": str(cache_dir)}, timeout=120,
+        "mcp",
+        "start",
+        "woodpecker",
+        "--lazy",
+        "--refresh",
+        "--",
+        sys.executable,
+        str(child),
+        env={"LAZY_MCP_CACHE_DIR": str(cache_dir)},
+        timeout=120,
     )
     assert res.returncode == 0, res.stderr
     cache = cache_dir / "woodpecker-latest.json"

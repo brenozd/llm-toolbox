@@ -34,7 +34,11 @@ def run_cli():
     def run(*args: str, env: dict[str, str] | None = None, timeout: float = 60.0):
         return subprocess.run(
             [sys.executable, "-m", "llm_toolbox", *args],
-            capture_output=True, text=True, timeout=timeout, env=_clean_env(env), check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=_clean_env(env),
+            check=False,
         )
 
     return run
@@ -45,8 +49,12 @@ def stdio_session():
     def session(name: str, env: dict[str, str] | None = None, timeout: float = 30.0):
         proc = subprocess.Popen(
             [sys.executable, "-m", "llm_toolbox", "mcp", "start", name],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, env=_clean_env(env),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=_clean_env(env),
         )
         lines: queue.Queue = queue.Queue()
         errors: list[str] = []
@@ -69,7 +77,8 @@ def stdio_session():
                 except queue.Empty:
                     if proc.poll() is not None:
                         raise AssertionError(
-                            f"server exited before answering id={rid}; stderr={''.join(errors)}") from None
+                            f"server exited before answering id={rid}; stderr={''.join(errors)}"
+                        ) from None
                     continue
                 try:
                     msg = json.loads(line)
@@ -80,9 +89,18 @@ def stdio_session():
                     return
 
         try:
-            send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "pytest", "version": "1"}}})
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "pytest", "version": "1"},
+                    },
+                }
+            )
             wait_for(1)
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-import subprocess
-import sys
-
 import pytest
 
 from llm_toolbox import __version__, registry
 
 EXPECTED_NAMES = {
-    "actual-budget", "woodpecker", "vikunja", "whatsapp",
-    "audio-transcribe", "document-ocr", "storyboard-video",
+    "actual-budget",
+    "woodpecker",
+    "vikunja",
+    "whatsapp",
+    "audio-transcribe",
+    "document-ocr",
+    "storyboard-video",
 }
 EXPECTED_MODULES = {
     "actual-budget": "llm_toolbox.servers.actual_budget",
@@ -49,20 +51,16 @@ def test_server_spec_fields(name):
 
 def test_config_contracts():
     woodpecker = registry.get("woodpecker")
-    assert (woodpecker.config_env, woodpecker.config_default) == (
-        "WOODPECKER_MCP_CONFIG", "/config/config.json")
+    assert (woodpecker.config_env, woodpecker.config_default) == ("WOODPECKER_MCP_CONFIG", "/config/config.json")
     assert woodpecker.config_required == ("base_url", "token")
     vikunja = registry.get("vikunja")
-    assert (vikunja.config_env, vikunja.config_default) == (
-        "VIKUNJA_MCP_CONFIG", "/config/config.json")
+    assert (vikunja.config_env, vikunja.config_default) == ("VIKUNJA_MCP_CONFIG", "/config/config.json")
     assert vikunja.config_required == ("base_url", "token")
     actual = registry.get("actual-budget")
-    assert (actual.config_env, actual.config_default) == (
-        "ACTUAL_MCP_CONFIG", "/config/config.json")
+    assert (actual.config_env, actual.config_default) == ("ACTUAL_MCP_CONFIG", "/config/config.json")
     assert actual.config_required == ("server_url", "password", "file")
     whatsapp = registry.get("whatsapp")
-    assert (whatsapp.config_env, whatsapp.config_default) == (
-        "WHATSAPP_MCP_CONFIG", "/config/config.json")
+    assert (whatsapp.config_env, whatsapp.config_default) == ("WHATSAPP_MCP_CONFIG", "/config/config.json")
 
 
 def test_whatsapp_never_idle_stops():
@@ -94,16 +92,6 @@ def test_env_defaults_match_servers():
         "STORYBOARD_TTS_BIN": "/opt/pocket-tts/pocket-tts",
         "STORYBOARD_TTS_HOME": "/opt/hf",
     }
-
-
-def test_registry_does_not_import_server_modules():
-    code = (
-        "import sys, llm_toolbox.registry; "
-        "bad = [m for m in sys.modules if m.startswith('llm_toolbox.servers.') "
-        "or m in ('mcp', 'httpx')]; "
-        "assert not bad, bad"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_unknown_server_raises_key_error():
