@@ -1,24 +1,40 @@
 # llm-toolbox
 
-MCP servers packaged as OCI containers (Python), plus reusable agent skills and Pi extensions.
+MCP servers, a CLI, reusable agent skills and Pi extensions, shipped as one Python package and
+one OCI image repository (`slim` and `media` targets).
 
 > This repository is a public mirror. The origin is self-hosted: CI runs on a
-> self-hosted Woodpecker instance and the OCI images are published to
-> `harbor.bzd.gg`.
+> self-hosted Woodpecker instance and OCI images are published to `harbor.bzd.gg`.
 
 <img src="icon.svg" width="64" height="64" alt="llm-toolbox icon">
 
 ## Overview
 
-- **MCP servers** — one container image per integration, published to `harbor.bzd.gg`. The plugin runs each of them through `scripts/lazy-mcp.py`, a stdlib-only shim that answers the MCP handshake from a cache and starts the container only when a tool is actually called (see [Resource usage](#resource-usage-and-lazy-loading)).
-- **Skills** — `SKILL.md` workflows shared by Claude Code, Pi, Gemini CLI and other `SKILL.md`-compatible agents.
+- **MCP servers** — one `llm-toolbox` package (`llm-toolbox mcp start <name>`) and one container
+  image repository, `harbor.bzd.gg/bzd/llm-toolbox`, with two tags:
+  - `slim` — every server except `storyboard-video`; system packages include Tesseract and
+    libmagic, with no compiler toolchain.
+  - `media` — `slim` plus Chromium, static ffmpeg/ffprobe, Pocket TTS and baked `/opt/hf` weights.
+  The plugin runs every entry through `llm-toolbox mcp start <name> --lazy` on the host, a
+  stdlib-only lazy shim that answers the MCP handshake from a cache and starts the container
+  only when a tool is actually called (see [Resource usage](#resource-usage-and-lazy-loading)).
+- **CLI** — `llm-toolbox mcp list`, `llm-toolbox mcp start <name> [--lazy]`, `llm-toolbox config`,
+  `llm-toolbox doctor` and `llm-toolbox login whatsapp`.
+- **Skills** — `SKILL.md` workflows shared by Claude Code, Pi, Gemini CLI and other
+  `SKILL.md`-compatible agents.
 - **Extensions** — Pi extensions (`extensions/tutor`, `extensions/safe-bash`) shipped with the package.
 
-Everything here is deliberately small: each server is a single-purpose Python MCP server, each skill is a set of instructions, and no server runs longer than it is being used — with one deliberate exception, `whatsapp`, which is never idle-stopped (its pairing session degrades on restart, so it runs with `LAZY_MCP_IDLE_SECONDS=0`; see [Resource usage](#resource-usage-and-lazy-loading)).
+Everything here is deliberately small: each server is a single-purpose Python MCP server, each
+skill is a set of instructions, and no server runs longer than it is being used — with one
+deliberate exception, `whatsapp`, which is never idle-stopped (its pairing session degrades on
+restart, so it runs with `LAZY_MCP_IDLE_SECONDS=0`; see
+[Resource usage](#resource-usage-and-lazy-loading)).
 
 ### Agents
 
-Subagents moved to the personal `bpi` repo (`~/Documents/Breno/bpi`), which symlinks them into `~/.pi/agent/agents` and declares them as a Pi package (`pi.subagents.agents` in its `package.json`). This repo no longer ships any.
+Subagents moved to the personal `bpi` repo (`~/Documents/Breno/bpi`), which symlinks them into
+`~/.pi/agent/agents` and declares them as a Pi package (`pi.subagents.agents` in its
+`package.json`). This repo no longer ships any.
 
 ### Icon
 
@@ -27,6 +43,16 @@ Subagents moved to the personal `bpi` repo (`~/Documents/Breno/bpi`), which syml
 - [`icon-mono.svg`](icon-mono.svg) — single color, uses `currentColor` (set `color` on a parent).
 
 ## Quick start
+
+Install the CLI on the host (the plugin's lazy wrapper needs it; Docker is still required for the
+servers):
+
+```bash
+uv tool install git+https://git.bzd.gg/BZD/llm-toolbox@v2.9.0
+```
+
+If the Forgejo PyPI registry is enabled, `uv tool install --index https://git.bzd.gg/api/packages/BZD/pypi/simple llm-toolbox`
+also works. Check the install with `llm-toolbox mcp list`.
 
 Claude Code:
 
@@ -41,21 +67,31 @@ Claude Code:
 pi install git:github.com/brenozd/llm-toolbox
 ```
 
-Local checkouts, manual skill symlinks, Gemini CLI, Cursor, Codex CLI, and the JSON for non-plugin MCP clients are in [INSTALL.md](INSTALL.md).
+Local checkouts, manual skill symlinks, Gemini CLI, Cursor, Codex CLI, and the JSON for non-plugin
+MCP clients are in [INSTALL.md](INSTALL.md).
+
+## Image
+
+| Image | Targets | Version |
+| --- | --- | --- |
+| [`harbor.bzd.gg/bzd/llm-toolbox`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/llm-toolbox) | `slim`, `media` (plus `slim-<version>` and `media-<version>`) | `2.9.0` |
 
 ## Servers
 
-| Server | What it does | Image | Version | Network | Mounts |
-| --- | --- | --- | --- | --- | --- |
-| [`servers/actual-budget`](servers/actual-budget/) | Accounts, transactions, categories and budgets of an [Actual Budget](https://actualbudget.org) instance | [`harbor.bzd.gg/bzd/actual-budget-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/actual-budget-mcp) | `0.6.0` | bridge | `~/.config/llm-toolbox/actual-budget.json` read-only; volume `actual-budget-data` |
-| [`servers/woodpecker`](servers/woodpecker/) | Orgs, repos, pipelines, secrets and registries of a [Woodpecker CI/CD](https://woodpecker-ci.org) instance | [`harbor.bzd.gg/bzd/woodpecker-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/woodpecker-mcp) | `0.1.0` | bridge | `~/.config/llm-toolbox/woodpecker.json` read-only |
-| [`servers/vikunja`](servers/vikunja/) | Projects, tasks, comments and labels of a [Vikunja](https://vikunja.io) instance | [`harbor.bzd.gg/bzd/vikunja-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/vikunja-mcp) | `0.1.0` | bridge | `~/.config/llm-toolbox/vikunja.json` read-only |
-| [`servers/audio-transcribe`](servers/audio-transcribe/) | Speech-to-text transcription via Parakeet (transcribe-cpp) | [`harbor.bzd.gg/bzd/audio-transcribe-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/audio-transcribe-mcp) | `0.3.0` | bridge | `$HOME` read-only; `~/.cache/huggingface` read-write for model weights |
-| [`servers/document-ocr`](servers/document-ocr/) | Text from images and PDFs: embedded text layer first, Tesseract otherwise | [`harbor.bzd.gg/bzd/document-ocr-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/document-ocr-mcp) | `0.1.0` | none | `~/.config/llm-toolbox/whatsapp-downloads` read-only (the whatsapp server's download root) |
-| [`servers/whatsapp`](servers/whatsapp/) | Read WhatsApp chats and, opt-in, send messages through an in-process whatsmeow client (neonize) | [`harbor.bzd.gg/bzd/whatsapp-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/whatsapp-mcp) | `0.3.0` | bridge | `~/.config/llm-toolbox/whatsapp.json` read-only; volume `whatsapp-data`; `whatsapp-media` read-only; `whatsapp-downloads` read-write |
-| [`servers/storyboard-video`](servers/storyboard-video/) | Turns a repo (web, CLI or GUI) into an evidence-checked promo video: scan, capture, validate spec, render MP4, verify | [`harbor.bzd.gg/bzd/storyboard-video-mcp`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/storyboard-video-mcp) | `0.2.0` | bridge (`host.docker.internal` mapped for web capture) | `${PWD}` read-only at `/repo`; volume `storyboard-video-work`; `~/.cache/storyboard-video/music` and `/sfx` read-only |
+| Server | What it does | Doc | Image target | Mounts |
+| --- | --- | --- | --- | --- |
+| `actual-budget` | Accounts, transactions, categories and budgets of an [Actual Budget](https://actualbudget.org) instance | [`docs/servers/actual-budget`](docs/servers/actual-budget.md) | `slim` | `~/.config/llm-toolbox/actual-budget.json` read-only; volume `actual-budget-data` |
+| `woodpecker` | Orgs, repos, pipelines, secrets and registries of a [Woodpecker CI/CD](https://woodpecker-ci.org) instance | [`docs/servers/woodpecker`](docs/servers/woodpecker.md) | `slim` | `~/.config/llm-toolbox/woodpecker.json` read-only |
+| `vikunja` | Projects, tasks, comments and labels of a [Vikunja](https://vikunja.io) instance | [`docs/servers/vikunja`](docs/servers/vikunja.md) | `slim` | `~/.config/llm-toolbox/vikunja.json` read-only |
+| `audio-transcribe` | Speech-to-text transcription via Parakeet (transcribe-cpp) | [`docs/servers/audio-transcribe`](docs/servers/audio-transcribe.md) | `slim` | `$HOME` read-only; `~/.cache/huggingface` read-write for model weights |
+| `document-ocr` | Text from images and PDFs: embedded text layer first, Tesseract otherwise | [`docs/servers/document-ocr`](docs/servers/document-ocr.md) | `slim` | `~/.config/llm-toolbox/whatsapp-downloads` read-only (the whatsapp server's download root) |
+| `whatsapp` | Read WhatsApp chats and, opt-in, send messages through an in-process whatsmeow client (neonize) | [`docs/servers/whatsapp`](docs/servers/whatsapp.md) | `slim` | `~/.config/llm-toolbox/whatsapp.json` read-only; volume `whatsapp-data`; `whatsapp-media` read-only; `whatsapp-downloads` read-write |
+| `storyboard-video` | Turns a repo (web, CLI or GUI) into an evidence-checked promo video: scan, capture, validate spec, render MP4, verify | [`docs/servers/storyboard-video`](docs/servers/storyboard-video.md) | `media` | `${PWD}` read-only at `/repo`; volume `storyboard-video-work`; `~/.cache/storyboard-video/music` and `/sfx` read-only |
 
-`storyboard-video-exec` is the same image as a second entry with `--network none` and `STORYBOARD_ALLOW_EXEC=1`: it runs the commands (CLI/GUI captures) that the base entry refuses. Versions are kept in sync with each `servers/*/pyproject.toml` by `scripts/release.py`, which also pins the image tags.
+`storyboard-video-exec` is the same `media` image as a second entry with `--network none` and
+`STORYBOARD_ALLOW_EXEC=1`: it runs the commands (CLI/GUI captures) that the base entry refuses.
+All versions come from a single source, `src/llm_toolbox/__init__.py`; `scripts/release.py`
+keeps the plugin/package versions, image tags and README cell in sync.
 
 ## Skills
 
@@ -88,55 +124,95 @@ Some skills (`guided-build`) also expect the [ponytail](https://github.com/Dietr
 
 ## Configuration and requirements
 
-- **Docker** — every MCP server runs as a container; nothing else is needed to talk to it.
-- **Python 3.9+** — the plugin entries start `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py`, the stdlib-only shim (no packages, no virtualenv).
-- **Config files** — `actual-budget`, `woodpecker`, `vikunja` and `whatsapp` read a JSON file from `~/.config/llm-toolbox/<server>.json` (`config.example.json` in each server directory is the template; the files are mounted read-only). `document-ocr` reads documents from `~/.config/llm-toolbox/whatsapp-downloads`, `whatsapp` sends files from `~/.config/llm-toolbox/whatsapp-media`, and `audio-transcribe` mounts `$HOME` read-only instead of taking a config.
+- **Docker** — every MCP server runs as a container from `harbor.bzd.gg/bzd/llm-toolbox`, `slim` or
+  `media` depending on the entry.
+- **llm-toolbox CLI** — install with `uv tool install` (single Python package, no repo checkout);
+  the plugin entries use `llm-toolbox mcp start <name> --lazy` to keep containers stopped until a
+  tool call. The image itself ships the same CLI as its entrypoint, so plain `docker run ... <image>
+  mcp start <name>` works too.
+- **Config files** — `actual-budget`, `woodpecker`, `vikunja` and `whatsapp` read a JSON file from
+  `~/.config/llm-toolbox/<server>.json` (see each server's doc under `docs/servers/` for the example;
+  the files are mounted read-only). `document-ocr` reads documents from
+  `~/.config/llm-toolbox/whatsapp-downloads`, `whatsapp` sends files from
+  `~/.config/llm-toolbox/whatsapp-media`, and `audio-transcribe` mounts `$HOME` read-only instead
+  of taking a config.
 
 Setup steps, per-client instructions and the manual JSON are in [INSTALL.md](INSTALL.md).
 
 ## Resource usage and lazy loading
 
-Idle MCP servers are the main cost of a toolbox like this (one container per server per session), so every entry in `.claude-plugin/plugin.json` runs through `scripts/lazy-mcp.py`:
+Idle MCP servers are the main cost of a toolbox like this, so every entry in
+`.claude-plugin/plugin.json` is wrapped in the package's lazy shim:
 
-- `/mcp` still lists the server as connected and shows its tools immediately: `initialize`, `tools/list`, `resources/list`, `prompts/list` and `ping` are answered from a cache written by an earlier run. No container starts for them.
-- The first request that needs the real server (usually `tools/call`) spawns it, and the tool list is re-read; if the image changed its tool list, the cache is rewritten and `notifications/tools/list_changed` is sent.
-- The container is stopped again after it goes idle: no request in flight and no traffic for `LAZY_MCP_IDLE_SECONDS` (default `600`, i.e. 10 minutes; `0` disables the idle stop).
-- The first call of a session pays the `docker run`, including a `docker pull` when the image tag is not local yet. If a client times out on that call (Claude Code's `MCP_TIMEOUT`), raise it or pull the image up front with `docker pull harbor.bzd.gg/bzd/<image>:<version>`.
-- Environment variables: `LAZY_MCP_IDLE_SECONDS` as above, and `LAZY_MCP_CACHE_DIR` to move the cache (default `${XDG_CACHE_HOME:-~/.cache}/llm-toolbox/lazy-mcp`, one `<entry>-<image tag>.json` file per server, mode `0600`).
-- Refresh the cache by deleting that directory, or by regenerating one entry: `python3 scripts/lazy-mcp.py --name <entry> --refresh -- docker run -i --rm <image>:<version>`.
-- `whatsapp` sets `LAZY_MCP_IDLE_SECONDS=0`: its pairing session degrades when the container is restarted, so it is never idle-killed.
-- Pi does not use the shim at all: `pi-mcp.json` holds the plain `docker run` command and the Pi adapter is already lazy by itself.
+```
+llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... harbor.bzd.gg/bzd/llm-toolbox:<slim|media> mcp start <name>
+```
+
+- `/mcp` still lists the server as connected and shows its tools immediately: `initialize`,
+  `tools/list`, `resources/list`, `prompts/list` and `ping` are answered from a cache written by an
+  earlier run. No container starts for them.
+- The first request that needs the real server (usually `tools/call`) spawns it, and the tool list
+  is re-read; if the image changed its tool list, the cache is rewritten and
+  `notifications/tools/list_changed` is sent.
+- The container is stopped again after it goes idle: no request in flight and no traffic for
+  `LAZY_MCP_IDLE_SECONDS` (default `600`, i.e. 10 minutes; `0` disables the idle stop).
+- The first call of a session pays the `docker run`, including a `docker pull` when the image tag is
+  not local yet. If a client times out on that call (Claude Code's `MCP_TIMEOUT`), raise it or pull
+  the image up front with `docker pull harbor.bzd.gg/bzd/llm-toolbox:slim|media`.
+- Environment variables: `LAZY_MCP_IDLE_SECONDS` as above, and `LAZY_MCP_CACHE_DIR` to move the
+  cache (default `${XDG_CACHE_HOME:-~/.cache}/llm-toolbox/lazy-mcp`, one `<entry>-<image tag>.json`
+  file per server, mode `0600`).
+- Refresh the cache by deleting that directory, or by regenerating one entry:
+  `llm-toolbox mcp start <name> --refresh -- docker run -i --rm harbor.bzd.gg/bzd/llm-toolbox:slim mcp start <name>`.
+- `whatsapp` sets `LAZY_MCP_IDLE_SECONDS=0`: its pairing session degrades when the container is
+  restarted, so it is never idle-killed.
+- Pi does not use the host shim: `pi-mcp.json` holds the plain `docker run ... mcp start <name>`
+  command and the Pi adapter is already lazy by itself.
 
 ## Development
 
 ```bash
-# validate the plugin layout, the `-exec` invariant and the README coverage (stdlib only)
+# validate plugin entries, the `-exec` invariant, skill docs and README coverage (stdlib only)
 python3 scripts/validate-plugin.py
 
-# version/derived-file checks; `sync` rewrites, `amend` bumps from the commit message (post-commit hook)
+# version/derived-file checks; `bump` rewrites the single source and every derived file
 python3 scripts/release.py check
+python3 scripts/release.py bump patch
 
-# the shim's test suite (< 30 s, fakes docker with a stdlib MCP server)
-python3 scripts/test_lazy_mcp.py
+# script tests
 python3 scripts/test_validate_plugin.py
 
-# per-server tests
-cd servers/storyboard-video && python -m pytest -q tests
-cd servers/whatsapp && for t in tests/test_*.py; do python "$t" || exit 1; done
+# the package tests (pure + stdio integration)
+uv run pytest -q
 
-# build one image
-docker build -t harbor.bzd.gg/bzd/<image>:<version> servers/<server>
+# build the two image targets
+docker build --target slim -t harbor.bzd.gg/bzd/llm-toolbox:slim .
+docker build --target media -t harbor.bzd.gg/bzd/llm-toolbox:media .
 ```
 
-Server, skill, plugin and package versions are linked: `servers/*/pyproject.toml` (server) and `skills/*/SKILL.md` `metadata.version` (skill) are the sources of truth, and `scripts/release.py` derives the image pins in `plugin.json`, the README version cells, `pi-mcp.json`, the plugin/marketplace/package versions and the image tags in `.woodpecker/build.yaml`. Do not hand-edit those.
+The single version source is `src/llm_toolbox/__init__.py` (`__version__`); `scripts/release.py`
+derives the plugin/marketplace/package versions, the README version cell, the buildx `slim-<ver>`
+and `media-<ver>` tags in `.woodpecker/build.yaml`, the skill `metadata.version`/`requires-mcp`
+frontmatter and `pi-mcp.json` from the plugin entries. Do not hand-edit those.
 
 ## Security
 
-- Every mount is read-only unless the server has to write: config files, `$HOME` (`audio-transcribe`), the storyboard repo, music and sound effects, WhatsApp media. The only read-write mounts are the data volumes (`actual-budget-data`, `whatsapp-data`, `storyboard-video-work`), the Hugging Face model cache, and the WhatsApp download root.
-- `document-ocr` runs with `--network none` and `--group-add 1000`, and can only read paths under `~/.config/llm-toolbox/whatsapp-downloads`.
-- `storyboard-video` runs hardened: `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only` with `tmpfs` for `/tmp` and `/root`, `--pids-limit 256`, and the repo mounted read-only. The `storyboard-video-exec` twin adds `--cap-add SETGID`, drops the network entirely and only then allows command execution.
-- `whatsapp` talks to WhatsApp Web, an unofficial protocol: pairing a number carries a real ban risk, and the `whatsapp-data` volume is a full login. Sending tools do not even exist unless you set `allow_send` (default `false`). Read the [honest limits](servers/whatsapp/README.md#honest-limits) before pairing.
-- MCP servers get no host secrets beyond the config files you mount; nothing in this repo ships credentials.
+- Every mount is read-only unless the server has to write: config files, `$HOME`
+  (`audio-transcribe`), the storyboard repo, music and sound effects, WhatsApp media. The only
+  read-write mounts are the data volumes (`actual-budget-data`, `whatsapp-data`,
+  `storyboard-video-work`), the Hugging Face model cache, and the WhatsApp download root.
+- `document-ocr` runs with `--network none` and `--group-add 1000`, and can only read paths under
+  `~/.config/llm-toolbox/whatsapp-downloads`.
+- `storyboard-video` runs hardened: `--cap-drop ALL`, `--security-opt no-new-privileges`,
+  `--read-only` with `tmpfs` for `/tmp` and `/root`, `--pids-limit 256`, and the repo mounted
+  read-only. The `storyboard-video-exec` twin adds `--cap-add SETGID`, drops the network entirely
+  and only then allows command execution.
+- `whatsapp` talks to WhatsApp Web, an unofficial protocol: pairing a number carries a real ban
+  risk, and the `whatsapp-data` volume is a full login. Sending tools do not even exist unless you
+  set `allow_send` (default `false`). Read the
+  [honest limits](docs/servers/whatsapp.md#honest-limits) before pairing.
+- MCP servers get no host secrets beyond the config files you mount; nothing in this repo ships
+  credentials.
 
 ## License
 

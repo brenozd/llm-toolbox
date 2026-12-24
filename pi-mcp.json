@@ -4,56 +4,56 @@
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/actual-budget.json:/config/config.json:ro\" -v actual-budget-data:/data harbor.bzd.gg/bzd/actual-budget-mcp:0.6.0"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/actual-budget.json:/config/config.json:ro\" -v actual-budget-data:/data harbor.bzd.gg/bzd/llm-toolbox:slim mcp start actual-budget"
       ]
     },
     "woodpecker": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/woodpecker.json:/config/config.json:ro\" harbor.bzd.gg/bzd/woodpecker-mcp:0.1.0"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/woodpecker.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start woodpecker"
       ]
     },
     "vikunja": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/vikunja.json:/config/config.json:ro\" harbor.bzd.gg/bzd/vikunja-mcp:0.1.0"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/vikunja.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start vikunja"
       ]
     },
     "audio-transcribe": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm -v \"${HOME}:${HOME}:ro\" -v \"${HOME}/.cache/huggingface:/root/.cache/huggingface\" harbor.bzd.gg/bzd/audio-transcribe-mcp:0.3.0"
+        "exec docker run -i --rm -v \"${HOME}:${HOME}:ro\" -v \"${HOME}/.cache/huggingface:/root/.cache/huggingface\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start audio-transcribe"
       ]
     },
     "document-ocr": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --network none --group-add 1000 -e \"DOCUMENT_OCR_ROOTS=${HOME}/.config/llm-toolbox/whatsapp-downloads\" -v \"${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads:ro\" harbor.bzd.gg/bzd/document-ocr-mcp:0.1.0"
+        "exec docker run -i --rm --network none --group-add 1000 -e \"DOCUMENT_OCR_ROOTS=${HOME}/.config/llm-toolbox/whatsapp-downloads\" -v \"${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start document-ocr"
       ]
     },
     "whatsapp": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/whatsapp.json:/config/config.json:ro\" -v whatsapp-data:/data -v \"${HOME}/.config/llm-toolbox/whatsapp-media:/media:ro\" -v \"${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads\" --group-add 1000 harbor.bzd.gg/bzd/whatsapp-mcp:0.3.0"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/whatsapp.json:/config/config.json:ro\" -v whatsapp-data:/data -v \"${HOME}/.config/llm-toolbox/whatsapp-media:/media:ro\" -v \"${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads\" --group-add 1000 harbor.bzd.gg/bzd/llm-toolbox:slim mcp start whatsapp"
       ]
     },
     "storyboard-video": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec --tmpfs /root --pids-limit 256 --add-host=host.docker.internal:host-gateway -v \"${PWD}:/repo:ro\" -v storyboard-video-work:/work -v \"${HOME}/.cache/storyboard-video/music:/music:ro\" -v \"${HOME}/.cache/storyboard-video/sfx:/sfx:ro\" harbor.bzd.gg/bzd/storyboard-video-mcp:0.2.0"
+        "exec docker run -i --rm --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec --tmpfs /root --pids-limit 256 --add-host=host.docker.internal:host-gateway -v \"${PWD}:/repo:ro\" -v storyboard-video-work:/work -v \"${HOME}/.cache/storyboard-video/music:/music:ro\" -v \"${HOME}/.cache/storyboard-video/sfx:/sfx:ro\" harbor.bzd.gg/bzd/llm-toolbox:media mcp start storyboard-video"
       ]
     },
     "storyboard-video-exec": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --network none --cap-drop ALL --cap-add SETGID --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec --pids-limit 256 --tmpfs /root -e STORYBOARD_ALLOW_EXEC=1 -v \"${PWD}:/repo:ro\" -v storyboard-video-work:/work -v \"${HOME}/.cache/storyboard-video/music:/music:ro\" -v \"${HOME}/.cache/storyboard-video/sfx:/sfx:ro\" harbor.bzd.gg/bzd/storyboard-video-mcp:0.2.0"
+        "exec docker run -i --rm --network none --cap-drop ALL --cap-add SETGID --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec --pids-limit 256 --tmpfs /root -e STORYBOARD_ALLOW_EXEC=1 -v \"${PWD}:/repo:ro\" -v storyboard-video-work:/work -v \"${HOME}/.cache/storyboard-video/music:/music:ro\" -v \"${HOME}/.cache/storyboard-video/sfx:/sfx:ro\" harbor.bzd.gg/bzd/llm-toolbox:media mcp start storyboard-video"
       ]
     }
   }

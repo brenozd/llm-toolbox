@@ -2,12 +2,12 @@
 # storyboard-e2e.sh -- the whole shipped path, unattended (U5): read `.claude-plugin/plugin.json`, expand
 # `${PWD}`/`${HOME}` the way Claude Code's launcher does, run that entry's verbatim `docker run` argv and
 # drive the MCP server over stdio. Nothing is mocked: real container, real image, real ffmpeg/Pocket TTS.
-# An entry wrapped in the lazy shim is unwrapped first (everything after `--`): the container is what
-# this script tests, not the shim in front of it.
+# An entry wrapped in the `llm-toolbox mcp start ... --lazy` shim is unwrapped first (everything
+# after `--`): the container is what this script tests, not the shim in front of it.
 #
 #     scripts/storyboard-e2e.sh                          # the `storyboard-video` entry
 #     STORYBOARD_E2E_ENTRY=storyboard-video-exec scripts/...  # the air-gapped entry (same code path)
-#     STORYBOARD_E2E_IMAGE=storyboard-video-mcp:local scripts/...   # test an image before it is published
+#     STORYBOARD_E2E_IMAGE=harbor.bzd.gg/bzd/llm-toolbox:media-local scripts/...   # test an image before it is published
 #     STORYBOARD_E2E_REPO=../mint STORYBOARD_E2E_SPEC=spec.json STORYBOARD_E2E_QUALITY=delivery scripts/...
 #                                                        # another project as /repo, your own spec (JSON)
 #
@@ -69,7 +69,7 @@ SPEC = {
         {"id": "why", "type": "bullets", "heading": "O que ele faz", "evidence": "README.md:5",
          "items": ["captura real", "legenda honesta", "vídeo verificado"], "duration_s": 3,
          "narration": "Cada cena nasce de uma captura de verdade."},
-        {"id": "src", "type": "code", "code": "docker run -i --rm storyboard-video-mcp",
+        {"id": "src", "type": "code", "code": "docker run -i --rm harbor.bzd.gg/bzd/llm-toolbox:media",
          "source": "README.md:1-6", "duration_s": 2.5,
          "narration": "O container sobe sem estado nenhum."},
         {"id": "run", "type": "terminal", "heading": "rodando",
@@ -91,8 +91,8 @@ class Fail(Exception):
 def docker_argv(entry):
     """The entry's real docker argv with `${VAR}` expanded, exactly as the launcher hands it to docker.
 
-    An entry may be wrapped in the lazy shim (`lazy-mcp.py --name <key> -- docker run ...`); this e2e
-    drives the container itself, so it skips the wrapper and runs what comes after `--`.
+    An entry may be wrapped in the host lazy shim (`llm-toolbox mcp start <name> --lazy -- docker run ...`);
+    this e2e drives the container itself, so it skips the wrapper and runs what comes after `--`.
     """
     plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
     cfg = plugin["mcpServers"].get(entry)
@@ -114,8 +114,12 @@ def docker_argv(entry):
         raise Fail(f"cannot expand ${{{name}}} in plugin.json: not set in this shell")
 
     argv = [re.sub(r"\$\{(\w+)\}|\$(\w+)", sub, a) for a in raw]
-    if os.environ.get("STORYBOARD_E2E_IMAGE"):
-        argv[-1] = os.environ["STORYBOARD_E2E_IMAGE"]
+    image = os.environ.get("STORYBOARD_E2E_IMAGE")
+    for i, token in enumerate(argv):
+        if token.startswith("harbor.bzd.gg/bzd/llm-toolbox:"):
+            if image:
+                argv[i] = image
+            break
     return argv
 
 
@@ -209,7 +213,8 @@ def ok(step, payload, **must):
 
 def main():
     argv = docker_argv(ENTRY)
-    print(f"storyboard-e2e: entry {ENTRY}, image {argv[-1]}")
+    image = next((t for t in argv if t.startswith("harbor.bzd.gg/bzd/llm-toolbox:")), argv[-1])
+    print(f"storyboard-e2e: entry {ENTRY}, image {image}")
     log_path = os.environ.get("STORYBOARD_E2E_LOG", "/tmp/storyboard-e2e-server.log")
     c = Client(argv, log_path)
     try:

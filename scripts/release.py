@@ -1,60 +1,93 @@
 #!/usr/bin/env python3
-"""Keep MCP server, skill, plugin and package versions linked. No manual tagging.
+"""Single-source version and release helper for llm-toolbox.
 
-  release.py amend   post-commit: bump what HEAD touched (level from its Conventional Commit message:
-                     feat = minor, `!`/BREAKING CHANGE = major, else patch), rewrite every derived
-                     file and amend HEAD with them (no git hook can edit the commit being made,
-                     and only post-commit sees the final message)
-  release.py sync    same bump from the staged changes, patch level, no amend (manual use)
-  release.py check   CI: fail if any derived file is stale (no writes)
+Source of truth: ``__version__`` in ``src/llm_toolbox/__init__.py``.
+Derived: plugin/marketplace/package versions, the plugin image pins, pi-mcp.json,
+README version cells, buildx tags in ``.woodpecker/build.yaml`` and the
+storyboard-video skill's ``metadata.version`` / ``requires-mcp`` frontmatter.
 
-Source of truth: servers/*/pyproject.toml `version` (MCP) and skills/*/SKILL.md `metadata.version` (skill).
-Derived: plugin.json image pins, skill `requires-mcp` (server major.minor), plugin/marketplace/package
-versions, pi-mcp.json (for Pi), the README version cells, and the image tags in .woodpecker/build.yaml
-(CI publishes on push to master).
+  release.py check             fail if any derived file is stale (no writes)
+  release.py bump [LEVEL]      bump the source version (patch|minor|major) and rewrite derived files
+  release.py tag               create the local vX.Y.Z git tag (never pushes)
+  release.py publish [--dry-run]
+                               build the two image targets and publish the package to Forgejo
+                               (not run by CI; never pushes from tests)
 """
+
+from __future__ import annotations
+
+import argparse
 import json
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
+VERSION_SOURCE = "src/llm_toolbox/__init__.py"
 PLUGIN = ".claude-plugin/plugin.json"
 MARKET = ".claude-plugin/marketplace.json"
 PACKAGE = "package.json"
 PI_MCP = "pi-mcp.json"
 BUILD = ".woodpecker/build.yaml"
 README = "README.md"
-PLUGIN_PREFIXES = ("skills/", "servers/", "agents/", "commands/", "hooks/", "scripts/lazy-mcp.py")
-VERSION = re.compile(r'^version = "(\d+\.\d+\.\d+)"', re.M)
+SKILL = "skills/storyboard-video/SKILL.md"
+
+IMAGE_REPO = "harbor.bzd.gg/bzd/llm-toolbox"
+IMAGE_TARGETS = ("slim", "media")
+FORGEJO_PYPI = "https://git.bzd.gg/api/packages/BZD/pypi"
+PYPI_NAME = "llm-toolbox"
+
+VERSION_RE = re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"', re.M)
 JSON_VERSION = re.compile(r'^(  "version": ")[^"]+(")', re.M)
-# README server rows pin the image and carry the version in one backticked semver cell
 VERSION_CELL = re.compile(r"`\d+\.\d+\.\d+`")
+TAGGED_VERSION = re.compile(r"(?<![\w.-])(slim|media)-\d+\.\d+\.\d+")
 
 
-def level(msg: str) -> str:
-    """Conventional Commits -> semver level."""
-    subject = msg.strip().split("\n", 1)[0]
-    if re.match(r"^\w+(\([^)]*\))?!:", subject) or re.search(r"^BREAKING[ -]CHANGE:", msg, re.M):
-        return "major"
-    return "minor" if re.match(r"^feat(\([^)]*\))?:", subject) else "patch"
+def current_version(root: Path = ROOT) -> str:
+    text = (root / VERSION_SOURCE).read_text()
+    match = VERSION_RE.search(text)
+    if match is None:
+        raise RuntimeError(f"no __version__ in {VERSION_SOURCE}")
+    return match[1]
 
 
-def bump(v: str, lvl: str = "patch") -> str:
-    a, b, c = (int(x) for x in v.split("."))
-    return {"major": f"{a + 1}.0.0", "minor": f"{a}.{b + 1}.0", "patch": f"{a}.{b}.{c + 1}"}[lvl]
+def bump(version: str, level: str = "patch") -> str:
+    major, minor, patch = (int(x) for x in version.split("."))
+    if level == "major":
+        return f"{major + 1}.0.0"
+    if level == "minor":
+        return f"{major}.{minor + 1}.0"
+    if level == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError(f"unknown bump level: {level}")
 
 
-def bumped(cur: str, old: str | None, touched: bool, lvl: str = "patch") -> str:
-    """Bump `cur` once: only if its files changed and the version is not already ahead of HEAD."""
-    return bump(cur, lvl) if touched and cur == old else cur
+def set_json_version(text: str, version: str) -> str:
+    new, count = JSON_VERSION.subn(rf"\g<1>{version}\2", text, count=1)
+    if count != 1:
+        raise RuntimeError("no top-level \"version\" field to update")
+    return new
+
+
+def readme_versions(text: str, version: str) -> str:
+    """Rewrite the backticked package version on rows that name the image repo."""
+    out: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if IMAGE_REPO in line:
+            line = VERSION_CELL.sub(f"`{version}`", line, count=1)
+        out.append(line)
+    return "".join(out)
+
+
+def build_tags(text: str, version: str) -> str:
+    """Keep the versioned buildx tags (slim-X.Y.Z / media-X.Y.Z) in sync."""
+    return TAGGED_VERSION.sub(lambda m: f"{m[1]}-{version}", text)
 
 
 def frontmatter_set(text: str, key: str, value: str) -> str:
-    """Set `metadata.<key>` in a SKILL.md frontmatter, creating the `metadata:` block if needed."""
+    """Set ``metadata.<key>`` in a SKILL.md frontmatter."""
     end = text.index("\n---", 4)
     fm, rest = text[:end], text[end:]
     line = f'  {key}: "{value}"'
@@ -67,9 +100,10 @@ def frontmatter_set(text: str, key: str, value: str) -> str:
     return fm + rest
 
 
-def frontmatter_get(text: str, key: str) -> str | None:
-    m = re.search(rf'^  {key}: "?([^"\n]+)"?$', text[: text.index("\n---", 4)], re.M)
-    return m.group(1) if m else None
+def skill_metadata(text: str, version: str) -> str:
+    major_minor = ".".join(version.split(".")[:2])
+    out = frontmatter_set(text, "version", version)
+    return frontmatter_set(out, "requires-mcp", f"{PYPI_NAME} {major_minor}")
 
 
 def quote(arg: str) -> str:
@@ -77,149 +111,131 @@ def quote(arg: str) -> str:
 
 
 def real_argv(entry: dict) -> list[str]:
-    """The command line that actually runs: what follows `--` if present, else [command, *args].
-
-    plugin.json entries may be wrapped in the lazy shim (`python3 scripts/lazy-mcp.py --name n --
-    docker run ...`); the wrapper is a plugin detail, so everything derived (pi-mcp.json) is built
-    from the real argv and stays byte-identical to the unwrapped form.
-    """
+    """The command that actually runs: after ``--`` when lazy-wrapped, else command+args."""
     args = [str(a) for a in entry.get("args", [])]
     if "--" in args:
-        return args[args.index("--") + 1:]
+        return args[args.index("--") + 1 :]
     return [str(entry["command"]), *args]
 
 
 def pi_mcp(plugin: dict) -> dict:
-    """Pi's adapter does not expand ${HOME}/${PWD} in args, so run docker through `sh -c`."""
+    """Pi expands no shell variables in args, so run docker through ``sh -c``."""
     servers = {}
-    for name, e in plugin["mcpServers"].items():
-        cmd = " ".join(quote(a) for a in real_argv(e))
+    for name, entry in plugin["mcpServers"].items():
+        cmd = " ".join(quote(a) for a in real_argv(entry))
         servers[name] = {"command": "sh", "args": ["-c", f"exec {cmd}"]}
     return {"mcpServers": servers}
 
 
-def readme_versions(text: str, servers: dict[str, str]) -> str:
-    """Rewrite the version cell of every README row that pins a first-party image.
-
-    A row is any line naming `harbor.bzd.gg/bzd/<image>`; its single backticked semver is the
-    human-readable version, which must match the server's pyproject.toml.
-    """
-    if not servers:
-        return text
-    out = []
-    for line in text.splitlines(keepends=True):
-        for name, ver in servers.items():
-            if re.search(rf"harbor\.bzd\.gg/bzd/{re.escape(name)}(?![\w-])", line):
-                line = VERSION_CELL.sub(f"`{ver}`", line, count=1)
-                break
-        out.append(line)
-    return "".join(out)
-
-
-def plan(root: Path, changed: set[str] | None, head: Callable[[str], str], lvl: str = "patch") -> dict[str, str]:
-    """Desired content of every derived/bumped file. `changed` None = no bumps (check mode)."""
+def derived_files(root: Path, version: str) -> dict[str, str]:
+    """Desired contents of every derived file for ``version``."""
     files: dict[str, str] = {}
-    changed = changed or set()
-    # tests and docs ship in no image/skill behaviour: they must not cut a new version
-    real = {c for c in changed if "/tests/" not in c and not c.endswith(".md") or c.endswith("SKILL.md")}
-    touched = lambda prefix: any(c.startswith(prefix) for c in real)  # noqa: E731
-
-    # 1. MCP servers: name -> (relative pyproject, version)
-    servers: dict[str, str] = {}
-    for py in sorted(root.glob("servers/*/pyproject.toml")):
-        rel = py.relative_to(root).as_posix()
-        text = py.read_text()
-        name = re.search(r'^name = "([^"]+)"', text, re.M)[1]
-        cur = VERSION.search(text)[1]
-        old = VERSION.search(head(rel))
-        new = bumped(cur, old and old[1], touched(rel.rsplit("/", 1)[0] + "/"), lvl)
-        if new != cur:
-            files[rel] = VERSION.sub(f'version = "{new}"', text, count=1)
-        servers[name] = new
-
-    # 2. skills: own version (bumped when the skill changes) + requires-mcp = server major.minor
-    skills_changed = False
-    for md in sorted(root.glob("skills/*/SKILL.md")):
-        rel = md.relative_to(root).as_posix()
-        text = md.read_text()
-        old = frontmatter_get(head(rel), "version") if head(rel) else None
-        cur = frontmatter_get(text, "version") or "0.1.0"
-        new = bumped(cur, old, touched(rel.rsplit("/", 1)[0] + "/"), lvl)
-        out = frontmatter_set(text, "version", new)
-        req = re.search(r'requires-mcp: "([\w-]+) \d+\.\d+"', out)
-        if req and req[1] in servers:
-            mm = ".".join(servers[req[1]].split(".")[:2])
-            out = out.replace(req[0], f'requires-mcp: "{req[1]} {mm}"')
-        if out != text:
-            files[rel] = out
-        skills_changed |= new != cur
-
-    # 3. plugin.json: pin every first-party image to its server version
-    text = (root / PLUGIN).read_text()
-    for name, ver in servers.items():
-        text = re.sub(rf"(harbor\.bzd\.gg/bzd/{re.escape(name)}):[\w.\-]+", rf"\1:{ver}", text)
-    cur_v = re.search(r'"version": "([^"]+)"', text)[1]
-    old = re.search(r'"version": "([^"]+)"', head(PLUGIN))
-    dirty = skills_changed or bool(files) or any(c.startswith(PLUGIN_PREFIXES) for c in real)
-    plugin_v = bumped(cur_v, old and old[1], dirty, lvl)
-    text = JSON_VERSION.sub(rf"\g<1>{plugin_v}\2", text, count=1)
-    files[PLUGIN] = text
-
-    # 4. same version in marketplace.json and package.json; pi-mcp.json and CI image tags follow
+    plugin_text = set_json_version((root / PLUGIN).read_text(), version)
+    files[PLUGIN] = plugin_text
     for rel in (MARKET, PACKAGE):
-        files[rel] = JSON_VERSION.sub(rf"\g<1>{plugin_v}\2", (root / rel).read_text(), count=1)
-    files[PI_MCP] = json.dumps(pi_mcp(json.loads(text)), indent=2) + "\n"
-
-    # 5. README server rows show the same versions (docs only: they never bump a version themselves)
-    readme = root / README
-    if readme.is_file():
-        files[README] = readme_versions(readme.read_text(), servers)
-
-    build = (root / BUILD).read_text()
-
-    def tags(m: re.Match) -> str:
-        ver = servers.get(m[2])
-        return m[0] if ver is None else f'{m[1]}[latest, "sha-${{CI_COMMIT_SHA}}", "{ver}"]'
-
-    files[BUILD] = re.sub(
-        r"(repo: harbor\.bzd\.gg/bzd/([\w-]+)\n(?:(?!\n  - name).)*?tags: )\[[^\]]*\]", tags, build, flags=re.S
-    )
+        files[rel] = set_json_version((root / rel).read_text(), version)
+    files[PI_MCP] = json.dumps(pi_mcp(json.loads(plugin_text)), indent=2) + "\n"
+    files[README] = readme_versions((root / README).read_text(), version)
+    files[BUILD] = build_tags((root / BUILD).read_text(), version)
+    for md in sorted((root / "skills").glob("*/SKILL.md")):
+        text = md.read_text()
+        if "requires-mcp:" in text:
+            rel = md.relative_to(root).as_posix()
+            files[rel] = skill_metadata(text, version)
     return files
 
 
-def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout
+def check(root: Path = ROOT) -> list[str]:
+    version = current_version(root)
+    stale = []
+    for rel, wanted in derived_files(root, version).items():
+        path = root / rel
+        if not path.is_file() or path.read_text() != wanted:
+            stale.append(rel)
+    return stale
 
 
-def main(argv: list[str]) -> int:
-    mode = argv[1] if len(argv) > 1 else "sync"
-    if mode not in ("sync", "check", "amend"):
-        print(__doc__)
-        return 2
-    amend = mode == "amend"
-    lvl = level(_git("log", "-1", "--format=%B")) if amend else "patch"
-    changed = None
-    if mode == "sync":
-        changed = set(_git("diff", "--cached", "--name-only", "--diff-filter=ACMR").split())
-    elif amend:
-        changed = set(_git("diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=ACMR", "HEAD").split())
-    ref = "HEAD~1" if amend else "HEAD"
-    # check mode never bumps, so it needs no git (CI's python:slim image has none)
-    files = plan(ROOT, changed, (lambda p: "") if mode == "check" else lambda p: _git("show", f"{ref}:{p}"), lvl)
-    stale = [rel for rel, new in files.items() if not (ROOT / rel).exists() or (ROOT / rel).read_text() != new]
-    if mode == "check":
+def write_bump(root: Path, level: str) -> list[str]:
+    old = current_version(root)
+    new = bump(old, level)
+    source = root / VERSION_SOURCE
+    text = source.read_text()
+    updated = VERSION_RE.sub(f'__version__ = "{new}"', text, count=1)
+    if updated == text:
+        raise RuntimeError(f"could not update version in {VERSION_SOURCE}")
+    source.write_text(updated)
+    files = derived_files(root, new)
+    written = [VERSION_SOURCE]
+    for rel, wanted in files.items():
+        path = root / rel
+        if not path.is_file() or path.read_text() != wanted:
+            path.write_text(wanted)
+            written.append(rel)
+    return written
+
+
+def tag(root: Path = ROOT) -> None:
+    version = current_version(root)
+    subprocess.run(
+        ["git", "tag", "-a", f"v{version}", "-m", f"Release v{version}"],
+        cwd=root,
+        check=True,
+    )
+
+
+def publish(root: Path = ROOT, *, dry_run: bool = False) -> list[list[str]]:
+    version = current_version(root)
+    commands: list[list[str]] = []
+    for target in IMAGE_TARGETS:
+        commands.append(
+            [
+                "docker", "buildx", "build",
+                "--platform", "linux/amd64",
+                "--provenance=false",
+                "--target", target,
+                "-t", f"{IMAGE_REPO}:{target}",
+                "-t", f"{IMAGE_REPO}:{target}-{version}",
+                "--push",
+                ".",
+            ]
+        )
+    commands.append(["uv", "build"])
+    commands.append(["uv", "publish", "--publish-url", FORGEJO_PYPI])
+    for command in commands:
+        if dry_run:
+            print(" ".join(shlex.quote(c) for c in command))
+        else:
+            subprocess.run(command, cwd=root, check=True)
+    return commands
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="llm-toolbox release helper")
+    parser.add_argument("mode", choices=("check", "bump", "tag", "publish"), nargs="?", default="check")
+    parser.add_argument("level", choices=("patch", "minor", "major"), nargs="?", default="patch")
+    parser.add_argument("--dry-run", action="store_true", help="print publish commands without running them")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.mode == "check":
+        stale = check(ROOT)
         for rel in stale:
-            print(f"stale: {rel} (run scripts/release.py sync)")
+            print(f"stale: {rel} (run scripts/release.py bump && commit)")
         return 1 if stale else 0
-    for rel in stale:
-        (ROOT / rel).write_text(files[rel])
-    if stale:
-        _git("add", *stale)
-        print("release.py updated:", ", ".join(stale))
-        if amend:
-            _git("commit", "--amend", "--no-verify", "--no-edit")
-    return 0
+    if args.mode == "bump":
+        written = write_bump(ROOT, args.level)
+        print("release.py updated:", ", ".join(written))
+        return 0
+    if args.mode == "tag":
+        tag(ROOT)
+        return 0
+    if args.mode == "publish":
+        publish(ROOT, dry_run=args.dry_run)
+        return 0
+    return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main())

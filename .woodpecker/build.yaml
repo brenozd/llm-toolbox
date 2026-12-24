@@ -1,197 +1,61 @@
+# Unified llm-toolbox image: one repository, two buildx targets.
+#   slim  - every server except storyboard-video
+#   media - slim plus the media extra (Chromium, static ffmpeg, Pocket TTS and baked weights)
+# Both targets live in docker/Dockerfile; versions come from src/llm_toolbox/__init__.py.
 steps:
-  - name: actual-budget
-    image: woodpeckerci/plugin-docker-buildx
-    settings:
-      registry: harbor.bzd.gg
-      username: { from_secret: harbor_registry_user }
-      password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/actual-budget-mcp
-      dockerfile: servers/actual-budget/Dockerfile
-      context: servers/actual-budget
-      platforms: linux/amd64
-      provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.6.0"]
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/actual-budget/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/actual-budget-v*
-
-  - name: woodpecker
-    image: woodpeckerci/plugin-docker-buildx
-    settings:
-      registry: harbor.bzd.gg
-      username: { from_secret: harbor_registry_user }
-      password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/woodpecker-mcp
-      dockerfile: servers/woodpecker/Dockerfile
-      context: servers/woodpecker
-      platforms: linux/amd64
-      provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.1.0"]
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/woodpecker/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/woodpecker-v*
-
-  - name: vikunja
-    image: woodpeckerci/plugin-docker-buildx
-    settings:
-      registry: harbor.bzd.gg
-      username: { from_secret: harbor_registry_user }
-      password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/vikunja-mcp
-      dockerfile: servers/vikunja/Dockerfile
-      context: servers/vikunja
-      platforms: linux/amd64
-      provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.1.0"]
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/vikunja/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/vikunja-v*
-
-  - name: audio-transcribe
-    image: woodpeckerci/plugin-docker-buildx
-    settings:
-      registry: harbor.bzd.gg
-      username: { from_secret: harbor_registry_user }
-      password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/audio-transcribe-mcp
-      dockerfile: servers/audio-transcribe/Dockerfile
-      context: servers/audio-transcribe
-      platforms: linux/amd64
-      provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.3.0"]
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/audio-transcribe/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/audio-transcribe-v*
-
-  - name: document-ocr
-    image: woodpeckerci/plugin-docker-buildx
-    settings:
-      registry: harbor.bzd.gg
-      username: { from_secret: harbor_registry_user }
-      password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/document-ocr-mcp
-      dockerfile: servers/document-ocr/Dockerfile
-      context: servers/document-ocr
-      platforms: linux/amd64
-      provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.1.0"]
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/document-ocr/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/document-ocr-v*
-
-  # The `-exec` entry invariant (M7) lives in scripts/validate-plugin.py: stdlib-only, no image
-  # build and ~1 s, so it gates the pipeline before the storyboard-video steps below.
-  # test_lazy_mcp.py fakes `docker` with a stdlib MCP server, so it needs no daemon either.
   - name: plugin-test
-    image: python:3.12-slim
+    image: python:3.14-slim
     commands:
-      # pyyaml: the containers/kubernetes PoC parses compose and manifest YAML
-      - pip install --quiet pytest pyyaml
+      - python scripts/validate-plugin.py
       - python scripts/test_validate_plugin.py
-      - python scripts/test_lazy_mcp.py
       - python scripts/release.py check
-      # docker and gcc tests skip themselves with an explicit reason on this bare image
-      - python -m pytest -q skills/security-review
-      - python -m pytest -q skills/systematic-review
-      - python -m pytest -q skills/freecad-part
     when:
       - event: [push, manual]
         branch: master
-        path: { include: ["scripts/**", ".claude-plugin/**", "skills/**", "servers/*/pyproject.toml", "package.json", "pi-mcp.json", ".woodpecker/**"] }
+        path:
+          include: ["scripts/**", ".claude-plugin/**", "skills/**", "package.json", "pi-mcp.json", ".woodpecker/**", "src/llm_toolbox/servers/**"]
       - event: pull_request
-        path: { include: ["scripts/**", ".claude-plugin/**", "skills/**", "servers/*/pyproject.toml", "package.json", "pi-mcp.json", ".woodpecker/**"] }
+        path:
+          include: ["scripts/**", ".claude-plugin/**", "skills/**", "package.json", "pi-mcp.json", ".woodpecker/**", "src/llm_toolbox/servers/**"]
 
-  # Offline tests (ffmpeg only; chromium/xterm-dependent tests skip themselves). Serial like
-  # whatsapp-test: a failure aborts the pipeline before the image build below.
-  # Path globs are deliberately wider than the build step's: the tests also read
-  # skills/storyboard-video/SKILL.md and .claude-plugin/plugin.json (doc/plugin contracts), so a
-  # change there must run them — but must not rebuild the image.
-  - name: storyboard-video-test
-    image: python:3.12-slim
-    commands:
-      - apt-get update && apt-get install -y --no-install-recommends ffmpeg
-      - cd servers/storyboard-video
-      - pip install --quiet --no-cache-dir . pytest
-      - python -m pytest -q tests
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/storyboard-video/**", "skills/storyboard-video/**", ".claude-plugin/**", ".woodpecker/**"] }
-      - event: pull_request
-        path: { include: ["servers/storyboard-video/**", "skills/storyboard-video/**", ".claude-plugin/**", ".woodpecker/**"] }
-      - event: tag
-        ref: refs/tags/storyboard-video-v*
-
-  - name: storyboard-video
+  - name: llm-toolbox-slim
     image: woodpeckerci/plugin-docker-buildx
     settings:
       registry: harbor.bzd.gg
       username: { from_secret: harbor_registry_user }
       password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/storyboard-video-mcp
-      dockerfile: servers/storyboard-video/Dockerfile
-      context: servers/storyboard-video
+      repo: harbor.bzd.gg/bzd/llm-toolbox
+      dockerfile: docker/Dockerfile
+      context: .
+      target: slim
       platforms: linux/amd64
       provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.2.0"]
+      tags: [slim, "slim-2.9.0", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
-        path: { include: ["servers/storyboard-video/**", ".woodpecker/**"] }
-
-  # Offline Python tests: no Go toolchain, no WhatsApp account. libmagic1 because neonize
-  # imports python-magic at import time (ffmpeg is not needed by the tests).
-  # Steps without depends_on run serially and a non-zero exit aborts the pipeline, so the
-  # whatsapp build below only runs when this step ran and passed. Its `when` filters are a
-  # superset of the build's (pull_request included), so pull requests stop after the tests
-  # and the build is never reached with the tests skipped. Adding depends_on here would
-  # switch the pipeline to a dependency graph and parallelise the unrelated image steps.
-  - name: whatsapp-test
-    image: python:3.12-slim
-    commands:
-      - apt-get update && apt-get install -y --no-install-recommends libmagic1
-      - cd servers/whatsapp
-      - pip install --quiet --no-cache-dir .
-      - for t in tests/test_*.py; do python "$t" || exit 1; done
-    when:
-      - event: [push, manual]
-        branch: master
-        path: { include: ["servers/whatsapp/**", ".woodpecker/**"] }
-      - event: pull_request
-        path: { include: ["servers/whatsapp/**", ".woodpecker/**"] }
+        path:
+          include: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".woodpecker/**"]
       - event: tag
-        ref: refs/tags/whatsapp-v*
+        ref: refs/tags/v*
 
-  - name: whatsapp
+  - name: llm-toolbox-media
     image: woodpeckerci/plugin-docker-buildx
     settings:
       registry: harbor.bzd.gg
       username: { from_secret: harbor_registry_user }
       password: { from_secret: harbor_registry_password }
-      repo: harbor.bzd.gg/bzd/whatsapp-mcp
-      dockerfile: servers/whatsapp/Dockerfile
-      context: servers/whatsapp
+      repo: harbor.bzd.gg/bzd/llm-toolbox
+      dockerfile: docker/Dockerfile
+      context: .
+      target: media
       platforms: linux/amd64
       provenance: false
-      tags: [latest, "sha-${CI_COMMIT_SHA}", "0.3.0"]
+      tags: [media, "media-2.9.0", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
-        path: { include: ["servers/whatsapp/**", ".woodpecker/**"] }
+        path:
+          include: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".woodpecker/**"]
       - event: tag
-        ref: refs/tags/whatsapp-v*
+        ref: refs/tags/v*

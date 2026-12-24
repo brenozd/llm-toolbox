@@ -8,11 +8,12 @@
   },
   "mcpServers": {
     "actual-budget": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "actual-budget",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -22,15 +23,19 @@
         "${HOME}/.config/llm-toolbox/actual-budget.json:/config/config.json:ro",
         "-v",
         "actual-budget-data:/data",
-        "harbor.bzd.gg/bzd/actual-budget-mcp:0.6.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "actual-budget"
       ]
     },
     "woodpecker": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "woodpecker",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -38,15 +43,19 @@
         "--rm",
         "-v",
         "${HOME}/.config/llm-toolbox/woodpecker.json:/config/config.json:ro",
-        "harbor.bzd.gg/bzd/woodpecker-mcp:0.1.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "woodpecker"
       ]
     },
     "vikunja": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "vikunja",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -54,15 +63,19 @@
         "--rm",
         "-v",
         "${HOME}/.config/llm-toolbox/vikunja.json:/config/config.json:ro",
-        "harbor.bzd.gg/bzd/vikunja-mcp:0.1.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "vikunja"
       ]
     },
     "audio-transcribe": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "audio-transcribe",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -72,15 +85,19 @@
         "${HOME}:${HOME}:ro",
         "-v",
         "${HOME}/.cache/huggingface:/root/.cache/huggingface",
-        "harbor.bzd.gg/bzd/audio-transcribe-mcp:0.3.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "audio-transcribe"
       ]
     },
     "document-ocr": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "document-ocr",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -94,15 +111,19 @@
         "DOCUMENT_OCR_ROOTS=${HOME}/.config/llm-toolbox/whatsapp-downloads",
         "-v",
         "${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads:ro",
-        "harbor.bzd.gg/bzd/document-ocr-mcp:0.1.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "document-ocr"
       ]
     },
     "whatsapp": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "whatsapp",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -118,18 +139,22 @@
         "${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads",
         "--group-add",
         "1000",
-        "harbor.bzd.gg/bzd/whatsapp-mcp:0.3.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "mcp",
+        "start",
+        "whatsapp"
       ],
       "env": {
         "LAZY_MCP_IDLE_SECONDS": "0"
       }
     },
     "storyboard-video": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
+        "mcp",
+        "start",
         "storyboard-video",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -155,15 +180,19 @@
         "${HOME}/.cache/storyboard-video/music:/music:ro",
         "-v",
         "${HOME}/.cache/storyboard-video/sfx:/sfx:ro",
-        "harbor.bzd.gg/bzd/storyboard-video-mcp:0.2.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:media",
+        "mcp",
+        "start",
+        "storyboard-video"
       ]
     },
     "storyboard-video-exec": {
-      "command": "python3",
+      "command": "llm-toolbox",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/lazy-mcp.py",
-        "--name",
-        "storyboard-video-exec",
+        "mcp",
+        "start",
+        "storyboard-video",
+        "--lazy",
         "--",
         "docker",
         "run",
@@ -194,7 +223,10 @@
         "${HOME}/.cache/storyboard-video/music:/music:ro",
         "-v",
         "${HOME}/.cache/storyboard-video/sfx:/sfx:ro",
-        "harbor.bzd.gg/bzd/storyboard-video-mcp:0.2.0"
+        "harbor.bzd.gg/bzd/llm-toolbox:media",
+        "mcp",
+        "start",
+        "storyboard-video"
       ]
     }
   }
