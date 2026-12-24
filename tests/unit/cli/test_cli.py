@@ -108,6 +108,14 @@ def test_main_start_unknown_and_child_without_lazy(capsys):
     assert "requires --lazy" in capsys.readouterr().err
 
 
+def test_main_start_missing_extra_is_clear(capsys, monkeypatch):
+    monkeypatch.setattr(cli, "extra_installed", lambda spec: False)
+    assert cli.main(["mcp", "start", "whatsapp"]) == 1
+    err = capsys.readouterr().err
+    assert "cannot start whatsapp" in err
+    assert "extra 'whatsapp' is not installed" in err
+
+
 def test_main_login_unknown_and_missing_whatsapp(capsys):
     assert cli.main(["login", "woodpecker"]) == 2
     assert "no login" in capsys.readouterr().err
