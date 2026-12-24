@@ -2,29 +2,29 @@ import json
 import tempfile
 from pathlib import Path
 
-from woodpecker_mcp.config import ConfigError, WoodpeckerConfig, load_config
+from llm_toolbox.servers.vikunja.config import ConfigError, VikunjaConfig, load_config
 
 
 def test_load_config_minimal():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "config.json"
-        path.write_text(json.dumps({"base_url": "https://woodpecker.bzd.gg", "token": "tok"}))
+        path.write_text(json.dumps({"base_url": "https://vikunja.example.com", "token": "tok"}))
         cfg = load_config(path)
-        assert cfg == WoodpeckerConfig(base_url="https://woodpecker.bzd.gg", token="tok")
+        assert cfg == VikunjaConfig(base_url="https://vikunja.example.com", token="tok")
 
 
 def test_load_config_strips_trailing_slash():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "config.json"
-        path.write_text(json.dumps({"base_url": "https://woodpecker.bzd.gg/", "token": "tok"}))
+        path.write_text(json.dumps({"base_url": "https://vikunja.example.com/", "token": "tok"}))
         cfg = load_config(path)
-        assert cfg.base_url == "https://woodpecker.bzd.gg"
+        assert cfg.base_url == "https://vikunja.example.com"
 
 
 def test_load_config_missing_field():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "config.json"
-        path.write_text(json.dumps({"base_url": "https://woodpecker.bzd.gg"}))
+        path.write_text(json.dumps({"base_url": "https://vikunja.example.com"}))
         try:
             load_config(path)
             assert False, "expected ConfigError"

@@ -214,9 +214,9 @@ def woodpecker_trigger_pipeline(
     return t.woodpecker_trigger_pipeline(_client(ctx), repo_id, branch, variables)
 
 
-def main() -> None:
+def serve() -> None:
     mcp.run()
 
 
 if __name__ == "__main__":
-    main()
+    serve()

@@ -2,8 +2,8 @@ import asyncio
 
 import httpx
 
-from vikunja_mcp import tools as t
-from vikunja_mcp.server import mcp
+from llm_toolbox.servers.vikunja import tools as t
+from llm_toolbox.servers.vikunja.server import mcp
 
 EXPECTED_TOOLS = {
     "vikunja_projects", "vikunja_tasks", "vikunja_task", "vikunja_comments", "vikunja_labels",

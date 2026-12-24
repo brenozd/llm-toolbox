@@ -1,6 +1,6 @@
 import asyncio
 
-from woodpecker_mcp.server import mcp
+from llm_toolbox.servers.woodpecker.server import mcp
 
 EXPECTED_TOOLS = {
     "woodpecker_orgs",

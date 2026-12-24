@@ -85,9 +85,9 @@ def vikunja_add_label(ctx: Context, task_id: int, label_id: int) -> object:
     return t.vikunja_add_label(_client(ctx), task_id, label_id)
 
 
-def main() -> None:
+def serve() -> None:
     mcp.run()
 
 
 if __name__ == "__main__":
-    main()
+    serve()
