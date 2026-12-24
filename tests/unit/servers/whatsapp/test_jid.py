@@ -1,4 +1,4 @@
-from whatsapp_mcp import jid
+from llm_toolbox.servers.whatsapp import jid
 
 
 def test_canonical_digits_and_jids():
@@ -11,8 +11,17 @@ def test_canonical_digits_and_jids():
 
 
 def test_canonical_rejects():
-    for bad in ("", "12345", "abc", "+5511999990000", "5511999990000@example.com", "5511999990000@s.whatsapp.net\n",
-                "5511999990000.0:12", "5511@s.whatsapp.net", "12345@lid"):
+    for bad in (
+        "",
+        "12345",
+        "abc",
+        "+5511999990000",
+        "5511999990000@example.com",
+        "5511999990000@s.whatsapp.net\n",
+        "5511999990000.0:12",
+        "5511@s.whatsapp.net",
+        "12345@lid",
+    ):
         assert jid.canonical(bad) is None, bad
 
 

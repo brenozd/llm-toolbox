@@ -3,8 +3,8 @@ import tempfile
 from neonize.proto.Neonize_pb2 import HistorySync as HistorySyncEv
 from neonize.proto.Neonize_pb2 import Message as MessageEv
 from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import Message as E2E
-from whatsapp_mcp import client as wa_client
-from whatsapp_mcp.store import Store
+from llm_toolbox.servers.whatsapp import client as wa_client
+from llm_toolbox.servers.whatsapp.store import Store
 
 PN = "5511999990000"
 OWN = "5511900000000@s.whatsapp.net"
@@ -16,8 +16,9 @@ def jid(proto_jid, user, server="s.whatsapp.net"):
     proto_jid.Server = server
 
 
-def message_ev(user, text=None, *, server="s.whatsapp.net", mid="MSG1", from_me=False, group=False,
-               pushname="", sender=None):
+def message_ev(
+    user, text=None, *, server="s.whatsapp.net", mid="MSG1", from_me=False, group=False, pushname="", sender=None
+):
     ev = MessageEv()
     jid(ev.Info.MessageSource.Chat, user, server)
     if sender or not from_me:
@@ -113,7 +114,7 @@ def history_ev(chat_id, name, messages):
     conv = ev.Data.conversations.add()
     conv.ID = chat_id
     conv.name = name
-    for (mid, text, from_me, participant, ts) in messages:
+    for mid, text, from_me, participant, ts in messages:
         wm = conv.messages.add().message
         wm.key.remoteJID = chat_id
         wm.key.ID = mid
@@ -128,7 +129,11 @@ def history_ev(chat_id, name, messages):
 def test_history_sync():
     with tempfile.TemporaryDirectory() as d:
         store = Store(d)
-        ev = history_ev(f"{PN}@s.whatsapp.net", "Ann", [("H1", "old one", False, None, TS), ("H2", "my reply", True, None, TS + 1000)])
+        ev = history_ev(
+            f"{PN}@s.whatsapp.net",
+            "Ann",
+            [("H1", "old one", False, None, TS), ("H2", "my reply", True, None, TS + 1000)],
+        )
         group = ev.Data.conversations.add()
         group.ID = "120363000000000000@g.us"
         wm = group.messages.add().message
@@ -198,6 +203,87 @@ def test_ephemeral_wrapper_is_unwrapped():
         with store.reader() as r:
             rows = r.list_messages(None, None, None, f"{PN}@s.whatsapp.net", None, 10, 0)
         assert [m["content"] for m in rows] == ["vanishing"], rows
+        store.close()
+
+
+def test_client_actions_against_fake_core():
+    class Resp:
+        ID = "ID1"
+
+    class FakeNC:
+        def __init__(self):
+            self.calls = []
+            self.is_connected = True
+            self.is_logged_in = True
+            self.me = None
+
+        def send_message(self, to, text):
+            self.calls.append(("text", text))
+            return Resp()
+
+        def send_image(self, to, data):
+            self.calls.append(("image", data))
+            return Resp()
+
+        def send_video(self, to, data):
+            self.calls.append(("video", data))
+            return Resp()
+
+        def send_audio(self, to, data, ptt=False):
+            self.calls.append(("audio", data, ptt))
+            return Resp()
+
+        def send_document(self, to, data, filename=""):
+            self.calls.append(("doc", data, filename))
+            return Resp()
+
+        def request_history_sync(self, *args):
+            self.calls.append(("history", args))
+
+        def download_any(self, msg):
+            self.calls.append(("download",))
+            return b"media"
+
+        def connect(self):
+            msg = "boom"
+            raise RuntimeError(msg)
+
+        def stop(self):
+            self.calls.append(("stop",))
+
+    with tempfile.TemporaryDirectory() as d:
+        store = Store(d)
+        client = wa_client.NeonizeClient(d, store)
+        fake = FakeNC()
+        client._nc = fake
+        assert client.is_connected is True and client.is_logged_in is True
+        assert client.own_jid() is None
+        chat = f"{PN}@s.whatsapp.net"
+        assert client.send_text(chat, "hi") == {"message_id": "ID1"}
+        for kind in ("image", "video", "audio", "voice", "document"):
+            assert client.send_file(chat, b"x", kind, "a.bin") == {"message_id": "ID1"}
+        assert [c[0] for c in fake.calls[:6]] == ["text", "image", "video", "audio", "audio", "doc"]
+        assert fake.calls[4][2] is True
+        client.request_history(chat, "M1", False, 1, 5)
+        raw = E2E(conversation="x").SerializeToString()
+        assert client.download(raw) == b"media"
+        client.connect()
+        client.connect()
+        assert client.wait_connected(0.05) is False
+        client.close()
+        assert ("stop",) in fake.calls
+
+        class NoneNC(FakeNC):
+            def download_any(self, msg):
+                return None
+
+        client._nc = NoneNC()
+        try:
+            client.download(raw)
+        except RuntimeError as e:
+            assert "no media" in str(e)
+        else:
+            raise AssertionError("expected RuntimeError")
         store.close()
 
 

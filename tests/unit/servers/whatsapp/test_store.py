@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from whatsapp_mcp.store import MAX_CONTENT, Store, iso_utc
+from llm_toolbox.servers.whatsapp.store import MAX_CONTENT, Store, iso_utc
 
 PN = "5511999990000"
 LID = "123456789012345"
@@ -12,11 +12,16 @@ def session_db(data_dir: Path, lids=(), contacts=()):
     """Mimic the whatsmeow session schema (verified against the Go core's CREATE TABLE statements)."""
     db = sqlite3.connect(data_dir / "whatsapp.db")
     db.execute("CREATE TABLE whatsmeow_lid_map (lid TEXT PRIMARY KEY, pn TEXT UNIQUE NOT NULL)")
-    db.execute("CREATE TABLE whatsmeow_contacts (our_jid TEXT, their_jid TEXT, first_name TEXT, full_name TEXT,"
-               " push_name TEXT, business_name TEXT, redacted_phone TEXT, PRIMARY KEY (our_jid, their_jid))")
+    db.execute(
+        "CREATE TABLE whatsmeow_contacts (our_jid TEXT, their_jid TEXT, first_name TEXT, full_name TEXT,"
+        " push_name TEXT, business_name TEXT, redacted_phone TEXT, PRIMARY KEY (our_jid, their_jid))"
+    )
     db.executemany("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES (?, ?)", lids)
-    db.executemany("INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name, push_name)"
-                   " VALUES ('me', ?, ?, ?, ?)", contacts)
+    db.executemany(
+        "INSERT INTO whatsmeow_contacts (our_jid, their_jid, first_name, full_name, push_name)"
+        " VALUES ('me', ?, ?, ?, ?)",
+        contacts,
+    )
     db.commit()
     db.close()
 
@@ -29,18 +34,38 @@ def with_store(fn):
                 fn(store, Path(d))
             finally:
                 store.close()
+
     return run
 
 
 @with_store
 def test_add_and_list(store, d):
-    store.add_message(id="m1", chat_jid=f"{PN}@s.whatsapp.net", sender=f"{PN}@s.whatsapp.net", content="hello",
-                      timestamp="2024-01-01T10:00:00Z", chat_name="Ann")
-    store.add_message(id="m2", chat_jid=f"{PN}@s.whatsapp.net", sender="me", content="x" * (MAX_CONTENT + 10),
-                      timestamp="2024-01-01T11:00:00Z", is_from_me=True)
+    store.add_message(
+        id="m1",
+        chat_jid=f"{PN}@s.whatsapp.net",
+        sender=f"{PN}@s.whatsapp.net",
+        content="hello",
+        timestamp="2024-01-01T10:00:00Z",
+        chat_name="Ann",
+    )
+    store.add_message(
+        id="m2",
+        chat_jid=f"{PN}@s.whatsapp.net",
+        sender="me",
+        content="x" * (MAX_CONTENT + 10),
+        timestamp="2024-01-01T11:00:00Z",
+        is_from_me=True,
+    )
     with store.reader() as r:
-        msgs = r.list_messages(limit=10, offset=0, after=None, before=None, sender_phone_number=None,
-                               chat_jid=f"{PN}@s.whatsapp.net", query=None)
+        msgs = r.list_messages(
+            limit=10,
+            offset=0,
+            after=None,
+            before=None,
+            sender_phone_number=None,
+            chat_jid=f"{PN}@s.whatsapp.net",
+            query=None,
+        )
         assert [m["id"] for m in msgs] == ["m2", "m1"], msgs
         assert msgs[1]["content"] == "hello" and msgs[1]["is_from_me"] is False
         assert msgs[0]["truncated"] is True and len(msgs[0]["content"]) == MAX_CONTENT
@@ -77,10 +102,16 @@ def test_contact_chats_deduped(store, d):
     other = "5511888880000@s.whatsapp.net"
     group = "120363000000000000@g.us"
     for i in range(5):
-        store.add_message(id=f"g{i}", chat_jid=group, sender=f"{PN}@s.whatsapp.net", content=f"m{i}",
-                          timestamp=f"2024-01-0{i + 1}T10:00:00Z")
-    store.add_message(id="d1", chat_jid=other, sender=f"{PN}@s.whatsapp.net", content="dm",
-                      timestamp="2024-02-01T10:00:00Z")
+        store.add_message(
+            id=f"g{i}",
+            chat_jid=group,
+            sender=f"{PN}@s.whatsapp.net",
+            content=f"m{i}",
+            timestamp=f"2024-01-0{i + 1}T10:00:00Z",
+        )
+    store.add_message(
+        id="d1", chat_jid=other, sender=f"{PN}@s.whatsapp.net", content="dm", timestamp="2024-02-01T10:00:00Z"
+    )
     with store.reader() as r:
         chats = r.get_contact_chats(f"{PN}@s.whatsapp.net", 50, 0)
         assert len(chats) == 2, chats
@@ -91,8 +122,9 @@ def test_contact_chats_deduped(store, d):
 def test_paging_and_validation(store, d):
     chat = f"{PN}@s.whatsapp.net"
     for i in range(5):
-        store.add_message(id=f"p{i}", chat_jid=chat, sender=chat, content=str(i),
-                          timestamp=f"2024-01-0{i + 1}T10:00:00Z")
+        store.add_message(
+            id=f"p{i}", chat_jid=chat, sender=chat, content=str(i), timestamp=f"2024-01-0{i + 1}T10:00:00Z"
+        )
     with store.reader() as r:
         assert len(r.list_messages(None, None, None, chat, None, 2, 2)) == 2
         for kwargs in ({"limit": 0}, {"limit": 201}, {"limit": 10, "offset": -1}):
@@ -126,10 +158,16 @@ def test_lid_aware_names_and_phones():
     with tempfile.TemporaryDirectory() as d:
         store = Store(d)
         session_db(Path(d), lids=[(LID, PN)], contacts=[(f"{LID}@lid", "Ann", "Ann Lee", "ann")])
-        store.add_message(id="l1", chat_jid=f"{LID}@lid", sender=f"{LID}@lid", content="hi",
-                          timestamp="2024-01-01T10:00:00Z")
-        store.add_message(id="u1", chat_jid="999999999999999@lid", sender="999999999999999@lid", content="yo",
-                          timestamp="2024-01-02T10:00:00Z")
+        store.add_message(
+            id="l1", chat_jid=f"{LID}@lid", sender=f"{LID}@lid", content="hi", timestamp="2024-01-01T10:00:00Z"
+        )
+        store.add_message(
+            id="u1",
+            chat_jid="999999999999999@lid",
+            sender="999999999999999@lid",
+            content="yo",
+            timestamp="2024-01-02T10:00:00Z",
+        )
         with store.reader() as r:
             mapped = r.get_chat(f"{LID}@lid")
             assert mapped["phone_number"] == PN and mapped["name"] == "Ann Lee", mapped
@@ -150,10 +188,20 @@ def test_get_message_context_and_media_ref():
         store = Store(d)
         chat = f"{PN}@s.whatsapp.net"
         for i in range(3):
-            store.add_message(id=f"c{i}", chat_jid=chat, sender=chat, content=f"m{i}",
-                              timestamp=f"2024-01-0{i + 1}T10:00:00Z")
-        store.add_message(id="img", chat_jid=chat, sender=chat, content="", timestamp="2024-01-04T10:00:00Z",
-                          media_type="image", filename="cat.jpg", file_length=42, raw=b"\x01\x02")
+            store.add_message(
+                id=f"c{i}", chat_jid=chat, sender=chat, content=f"m{i}", timestamp=f"2024-01-0{i + 1}T10:00:00Z"
+            )
+        store.add_message(
+            id="img",
+            chat_jid=chat,
+            sender=chat,
+            content="",
+            timestamp="2024-01-04T10:00:00Z",
+            media_type="image",
+            filename="cat.jpg",
+            file_length=42,
+            raw=b"\x01\x02",
+        )
         with store.reader() as r:
             ctx = r.get_message_context("c1", 1, 1)
             assert ctx["message"]["id"] == "c1"
@@ -183,8 +231,13 @@ def test_write_counters():
         store.upsert_chat(f"{PN}@s.whatsapp.net", "Ann")
         s = store.stats()
         assert s["writes"] == 1 and s["messages"] == 0 and s["last_write"] > 0, s
-        store.add_message(id="w1", chat_jid=f"{PN}@s.whatsapp.net", sender=f"{PN}@s.whatsapp.net", content="hi",
-                          timestamp="2024-01-01T10:00:00Z")
+        store.add_message(
+            id="w1",
+            chat_jid=f"{PN}@s.whatsapp.net",
+            sender=f"{PN}@s.whatsapp.net",
+            content="hi",
+            timestamp="2024-01-01T10:00:00Z",
+        )
         s = store.stats()
         assert s["writes"] == 2 and s["messages"] == 1, s
         store.close()

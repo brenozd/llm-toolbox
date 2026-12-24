@@ -1,4 +1,5 @@
 """Shared fakes: the tools/server only need this small client interface."""
+
 from __future__ import annotations
 
 

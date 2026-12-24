@@ -1,0 +1,33 @@
+"""Client interface the tools and server use; NeonizeClient implements it and tests fake it."""
+
+from __future__ import annotations
+
+from typing import Protocol, TypedDict
+
+
+class SendResult(TypedDict):
+    message_id: str
+
+
+class WhatsAppClient(Protocol):
+    @property
+    def is_connected(self) -> bool: ...
+
+    @property
+    def is_logged_in(self) -> bool: ...
+
+    def own_jid(self) -> str | None: ...
+
+    def connect(self) -> None: ...
+
+    def wait_connected(self, timeout: float) -> bool: ...
+
+    def close(self) -> None: ...
+
+    def send_text(self, jid: str, text: str) -> SendResult: ...
+
+    def send_file(self, jid: str, data: bytes, kind: str, filename: str) -> SendResult: ...
+
+    def request_history(self, chat_jid: str, message_id: str, from_me: bool, timestamp: int, count: int) -> None: ...
+
+    def download(self, raw: bytes) -> bytes: ...

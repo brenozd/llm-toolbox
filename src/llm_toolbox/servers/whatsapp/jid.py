@@ -1,4 +1,5 @@
 """JID helpers, mirroring whatsmeow's ParseJID/ToNonAD: `user[.agent][:device]@server`."""
+
 from __future__ import annotations
 
 import re
@@ -8,6 +9,9 @@ GROUP_SERVER = "g.us"
 SERVERS = (DEFAULT_SERVER, "lid", GROUP_SERVER, "broadcast", "newsletter")
 
 _PHONE = re.compile(r"\d{6,15}")
+MIN_USER_DIGITS = 6
+PHONE_MAX_DIGITS = 15
+OTHER_MAX_DIGITS = 30
 _JID = re.compile(r"(?P<user>\d+)(?:\.\d+)?(?::\d+)?@(?P<server>[a-z][a-z.\-]*)")
 _USER = re.compile(r"(?P<user>\d+)(?:\.\d+)?(?::\d+)?$")
 
@@ -23,7 +27,7 @@ def norm(value: str) -> str:
 
 def _user_ok(user: str, server: str) -> bool:
     # phones and LIDs are 6-15 digits; group/newsletter ids are longer
-    return 6 <= len(user) <= (15 if server in (DEFAULT_SERVER, "lid") else 30)
+    return MIN_USER_DIGITS <= len(user) <= (PHONE_MAX_DIGITS if server in (DEFAULT_SERVER, "lid") else OTHER_MAX_DIGITS)
 
 
 def canonical(value: str) -> str | None:
@@ -32,7 +36,7 @@ def canonical(value: str) -> str | None:
         return f"{value}@{DEFAULT_SERVER}"
     m = _JID.fullmatch(value)
     if m and m["server"] in SERVERS and _user_ok(m["user"], m["server"]):
-        return f'{m["user"]}@{m["server"]}'
+        return f"{m['user']}@{m['server']}"
     return None
 
 
@@ -48,5 +52,6 @@ def is_group(jid: str) -> bool:
 def digits(value: str) -> str:
     d = "".join(ch for ch in (value or "") if ch.isdigit())
     if not d:
-        raise ValueError("phone number must contain digits")
+        msg = "phone number must contain digits"
+        raise ValueError(msg)
     return d

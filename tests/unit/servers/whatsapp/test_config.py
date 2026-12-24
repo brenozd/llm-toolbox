@@ -2,7 +2,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from whatsapp_mcp.config import ConfigError, WhatsAppConfig, load_config
+from llm_toolbox.servers.whatsapp.config import ConfigError, WhatsAppConfig, load_config
 
 
 def bad(raw, needle):
@@ -18,14 +18,18 @@ def test_defaults_and_valid():
     c = WhatsAppConfig.from_dict({})
     assert c.allow_send is False and c.allowed_recipients == () and c.data_dir == "/data"
     assert c.max_media_bytes == 64 * 1024 * 1024
-    c = WhatsAppConfig.from_dict({"allow_send": True, "allowed_recipients": ["5511999990000", "5511999990001@s.whatsapp.net"]})
+    c = WhatsAppConfig.from_dict(
+        {"allow_send": True, "allowed_recipients": ["5511999990000", "5511999990001@s.whatsapp.net"]}
+    )
     assert c.allow_send and len(c.allowed_recipients) == 2
 
 
 def test_allowlist_is_normalized():
     # the digits form and the JID form of the same number must compare equal
     c = WhatsAppConfig.from_dict({"allowed_recipients": ["5511999990000", "5511999990001.0:2@s.whatsapp.net"]})
-    assert c.allowed_recipients == ("5511999990000@s.whatsapp.net", "5511999990001@s.whatsapp.net"), c.allowed_recipients
+    assert c.allowed_recipients == ("5511999990000@s.whatsapp.net", "5511999990001@s.whatsapp.net"), (
+        c.allowed_recipients
+    )
     c = WhatsAppConfig.from_dict({"allowed_recipients": ["123456789012345@lid", "120363000000000000@g.us"]})
     assert c.allowed_recipients == ("123456789012345@lid", "120363000000000000@g.us")
 

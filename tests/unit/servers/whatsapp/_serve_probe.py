@@ -1,12 +1,14 @@
-"""Helper for test_stdio.py: run `serve` with a fake client that pollutes fd 1.
+"""Helper for test_stdio.py: run the server with a fake client that pollutes fd 1.
 
 Not a test itself (the test runner only picks up test_*.py).
 """
+
 import os
 import sys
 
-from whatsapp_mcp import server as srv
-from whatsapp_mcp.config import WhatsAppConfig
+from llm_toolbox.servers.whatsapp import server as srv
+from llm_toolbox.servers.whatsapp.config import WhatsAppConfig
+from llm_toolbox.servers.whatsapp.stdio import guard_stdout, run_stdio
 
 
 class NoisyClient:
@@ -35,4 +37,5 @@ class NoisyClient:
 
 if __name__ == "__main__":
     cfg = WhatsAppConfig(data_dir=sys.argv[1], media_dir=sys.argv[1])
-    srv.serve(cfg, client_factory=lambda config, store: NoisyClient())
+    channel = guard_stdout()
+    run_stdio(srv.build_server(cfg, client_factory=lambda config, store: NoisyClient()), channel)
