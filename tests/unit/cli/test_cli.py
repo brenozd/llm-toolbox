@@ -36,7 +36,9 @@ def test_extra_installed_branches(monkeypatch):
 
 
 def test_extra_installed_real_optional_modules():
-    assert cli.extra_installed(registry.get("actual-budget")) is False
+    import importlib.util
+
+    assert cli.extra_installed(registry.get("actual-budget")) is (importlib.util.find_spec("actual") is not None)
     assert cli.extra_installed(registry.get("woodpecker")) is True
 
 

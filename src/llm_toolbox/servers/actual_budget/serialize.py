@@ -1,17 +1,18 @@
 from __future__ import annotations
 
-import datetime
 import decimal
+from datetime import date
 
-from actual.database import Accounts, Categories, Transactions
-from actual.database import BaseBudgets
+from actual.database import Accounts, BaseBudgets, Categories, Transactions
+
+from ...types import JsonObject
 
 
-def _money(amount: decimal.Decimal | int | float | None) -> float | None:
+def _money(amount: decimal.Decimal | float | None) -> float | None:
     return float(amount) if amount is not None else None
 
 
-def account_to_dict(a: Accounts) -> dict:
+def account_to_dict(a: Accounts) -> JsonObject:
     return {
         "id": a.id,
         "name": a.name,
@@ -21,7 +22,7 @@ def account_to_dict(a: Accounts) -> dict:
     }
 
 
-def category_to_dict(c: Categories) -> dict:
+def category_to_dict(c: Categories) -> JsonObject:
     return {
         "id": c.id,
         "name": c.name,
@@ -31,7 +32,7 @@ def category_to_dict(c: Categories) -> dict:
     }
 
 
-def transaction_to_dict(t: Transactions) -> dict:
+def transaction_to_dict(t: Transactions) -> JsonObject:
     return {
         "id": t.id,
         "account_id": t.acct,
@@ -46,7 +47,7 @@ def transaction_to_dict(t: Transactions) -> dict:
     }
 
 
-def budget_to_dict(b: BaseBudgets | None, month: datetime.date, category_name: str | None) -> dict:
+def budget_to_dict(b: BaseBudgets | None, month: date, category_name: str | None) -> JsonObject:
     return {
         "month": month.strftime("%Y-%m"),
         "category_id": b.category_id if b else None,
