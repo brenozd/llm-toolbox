@@ -33,3 +33,15 @@ def test_client_raises_on_http_error():
     with pytest.raises(httpx.HTTPStatusError):
         client.get("/orgs")
     client.close()
+
+
+def test_get_returns_text_for_non_json_response():
+    import httpx
+    from llm_toolbox.servers.woodpecker.client import WoodpeckerClient
+
+    client = WoodpeckerClient.__new__(WoodpeckerClient)
+    client._http = httpx.Client(
+        base_url="http://x",
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="ok", headers={"content-type": "text/plain"})),
+    )
+    assert client.get("/healthz") == "ok"
