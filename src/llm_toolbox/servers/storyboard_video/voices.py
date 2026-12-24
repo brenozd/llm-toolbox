@@ -12,9 +12,10 @@ NOT measured: naturalness, accent, whether the intonation is *right* -- only lis
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-from ...types import JsonObject
+if TYPE_CHECKING:
+    from ...types import JsonObject
 
 # spec.lang -> --language of the pocket-tts binary
 LANG_TAG = {"pt-BR": "portuguese", "en": "english"}
