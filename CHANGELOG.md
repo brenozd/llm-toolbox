@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-24
+
+### Fixed
+- `pi-mcp.json`: actual-budget, woodpecker and vikunja run as the host user (`--user`), so 0600
+  config files are readable by the non-root image user.
+
 ## [3.0.1] - 2026-12-24
 
 ### Fixed

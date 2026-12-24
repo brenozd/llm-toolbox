@@ -4,21 +4,21 @@
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --user \"$(id -u):$(id -g)\" -v \"${HOME}/.config/llm-toolbox/actual-budget.json:/config/config.json:ro\" -v actual-budget-data:/data harbor.bzd.gg/bzd/llm-toolbox:slim mcp start actual-budget"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/actual-budget.json:/config/config.json:ro\" -v actual-budget-data:/data harbor.bzd.gg/bzd/llm-toolbox:slim mcp start actual-budget"
       ]
     },
     "woodpecker": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --user \"$(id -u):$(id -g)\" -v \"${HOME}/.config/llm-toolbox/woodpecker.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start woodpecker"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/woodpecker.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start woodpecker"
       ]
     },
     "vikunja": {
       "command": "sh",
       "args": [
         "-c",
-        "exec docker run -i --rm --user \"$(id -u):$(id -g)\" -v \"${HOME}/.config/llm-toolbox/vikunja.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start vikunja"
+        "exec docker run -i --rm -v \"${HOME}/.config/llm-toolbox/vikunja.json:/config/config.json:ro\" harbor.bzd.gg/bzd/llm-toolbox:slim mcp start vikunja"
       ]
     },
     "audio-transcribe": {
