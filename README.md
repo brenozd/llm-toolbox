@@ -1,7 +1,7 @@
 # llm-toolbox
 
 MCP servers, a CLI, reusable agent skills and Pi extensions, shipped as one Python package and
-one OCI image repository (`slim` and `media` targets).
+one OCI image repository (`slim`, `whatsapp`, `audio` and `media` targets).
 
 > This repository is a public mirror. The origin is self-hosted: CI runs on a
 > self-hosted Woodpecker instance and OCI images are published to `harbor.bzd.gg`.
@@ -11,10 +11,13 @@ one OCI image repository (`slim` and `media` targets).
 ## Overview
 
 - **MCP servers** — one `llm-toolbox` package (`llm-toolbox mcp start <name>`) and one container
-  image repository, `harbor.bzd.gg/bzd/llm-toolbox`, with two tags:
-  - `slim` — every server except `storyboard-video`; system packages include Tesseract and
-    libmagic, with no compiler toolchain.
-  - `media` — `slim` plus Chromium, static ffmpeg/ffprobe, Pocket TTS and baked `/opt/hf` weights.
+  image repository, `harbor.bzd.gg/bzd/llm-toolbox`, with four profile tags:
+  - `slim` — the light servers (`vikunja`, `woodpecker`, `actual-budget`, `document-ocr`); system
+    packages include Tesseract and no compiler toolchain.
+  - `whatsapp` — the `whatsapp` server (neonize, PyAV, `libmagic1`).
+  - `audio` — the `audio-transcribe` server (transcribe-cpp, PyAV, numpy, huggingface_hub).
+  - `media` — the `storyboard-video` server: Chromium, static ffmpeg/ffprobe, Pocket TTS and baked
+    `/opt/hf` weights.
   The plugin runs every entry through `llm-toolbox mcp start <name> --lazy` on the host, a
   stdlib-only lazy shim that answers the MCP handshake from a cache and starts the container
   only when a tool is actually called (see [Resource usage](#resource-usage-and-lazy-loading)).
@@ -74,7 +77,7 @@ MCP clients are in [INSTALL.md](INSTALL.md).
 
 | Image | Targets | Version |
 | --- | --- | --- |
-| [`harbor.bzd.gg/bzd/llm-toolbox`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/llm-toolbox) | `slim`, `media` (plus `slim-<version>` and `media-<version>`) | `2.9.0` |
+| [`harbor.bzd.gg/bzd/llm-toolbox`](https://harbor.bzd.gg/harbor/projects/bzd/repositories/llm-toolbox) | `slim`, `whatsapp`, `audio`, `media` (plus `<target>-<version>`) | `2.9.0` |
 
 ## Servers
 
@@ -83,9 +86,9 @@ MCP clients are in [INSTALL.md](INSTALL.md).
 | `actual-budget` | Accounts, transactions, categories and budgets of an [Actual Budget](https://actualbudget.org) instance | [`docs/servers/actual-budget`](docs/servers/actual-budget.md) | `slim` | `~/.config/llm-toolbox/actual-budget.json` read-only; volume `actual-budget-data` |
 | `woodpecker` | Orgs, repos, pipelines, secrets and registries of a [Woodpecker CI/CD](https://woodpecker-ci.org) instance | [`docs/servers/woodpecker`](docs/servers/woodpecker.md) | `slim` | `~/.config/llm-toolbox/woodpecker.json` read-only |
 | `vikunja` | Projects, tasks, comments and labels of a [Vikunja](https://vikunja.io) instance | [`docs/servers/vikunja`](docs/servers/vikunja.md) | `slim` | `~/.config/llm-toolbox/vikunja.json` read-only |
-| `audio-transcribe` | Speech-to-text transcription via Parakeet (transcribe-cpp) | [`docs/servers/audio-transcribe`](docs/servers/audio-transcribe.md) | `slim` | `$HOME` read-only; `~/.cache/huggingface` read-write for model weights |
+| `audio-transcribe` | Speech-to-text transcription via Parakeet (transcribe-cpp) | [`docs/servers/audio-transcribe`](docs/servers/audio-transcribe.md) | `audio` | `$HOME` read-only; `~/.cache/huggingface` read-write for model weights |
 | `document-ocr` | Text from images and PDFs: embedded text layer first, Tesseract otherwise | [`docs/servers/document-ocr`](docs/servers/document-ocr.md) | `slim` | `~/.config/llm-toolbox/whatsapp-downloads` read-only (the whatsapp server's download root) |
-| `whatsapp` | Read WhatsApp chats and, opt-in, send messages through an in-process whatsmeow client (neonize) | [`docs/servers/whatsapp`](docs/servers/whatsapp.md) | `slim` | `~/.config/llm-toolbox/whatsapp.json` read-only; volume `whatsapp-data`; `whatsapp-media` read-only; `whatsapp-downloads` read-write |
+| `whatsapp` | Read WhatsApp chats and, opt-in, send messages through an in-process whatsmeow client (neonize) | [`docs/servers/whatsapp`](docs/servers/whatsapp.md) | `whatsapp` | `~/.config/llm-toolbox/whatsapp.json` read-only; volume `whatsapp-data`; `whatsapp-media` read-only; `whatsapp-downloads` read-write |
 | `storyboard-video` | Turns a repo (web, CLI or GUI) into an evidence-checked promo video: scan, capture, validate spec, render MP4, verify | [`docs/servers/storyboard-video`](docs/servers/storyboard-video.md) | `media` | `${PWD}` read-only at `/repo`; volume `storyboard-video-work`; `~/.cache/storyboard-video/music` and `/sfx` read-only |
 
 `storyboard-video-exec` is the same `media` image as a second entry with `--network none` and
@@ -124,8 +127,8 @@ Some skills (`guided-build`) also expect the [ponytail](https://github.com/Dietr
 
 ## Configuration and requirements
 
-- **Docker** — every MCP server runs as a container from `harbor.bzd.gg/bzd/llm-toolbox`, `slim` or
-  `media` depending on the entry.
+- **Docker** — every MCP server runs as a container from `harbor.bzd.gg/bzd/llm-toolbox`, on the
+  tag for its target (`slim`, `whatsapp`, `audio` or `media` depending on the entry).
 - **llm-toolbox CLI** — install with `uv tool install` (single Python package, no repo checkout);
   the plugin entries use `llm-toolbox mcp start <name> --lazy` to keep containers stopped until a
   tool call. The image itself ships the same CLI as its entrypoint, so plain `docker run ... <image>
@@ -145,7 +148,7 @@ Idle MCP servers are the main cost of a toolbox like this, so every entry in
 `.claude-plugin/plugin.json` is wrapped in the package's lazy shim:
 
 ```
-llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... harbor.bzd.gg/bzd/llm-toolbox:<slim|media> mcp start <name>
+llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... harbor.bzd.gg/bzd/llm-toolbox:<slim|whatsapp|audio|media> mcp start <name>
 ```
 
 - `/mcp` still lists the server as connected and shows its tools immediately: `initialize`,
@@ -158,12 +161,12 @@ llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... harbor.bzd.gg/bzd/
   `LAZY_MCP_IDLE_SECONDS` (default `600`, i.e. 10 minutes; `0` disables the idle stop).
 - The first call of a session pays the `docker run`, including a `docker pull` when the image tag is
   not local yet. If a client times out on that call (Claude Code's `MCP_TIMEOUT`), raise it or pull
-  the image up front with `docker pull harbor.bzd.gg/bzd/llm-toolbox:slim|media`.
+  the image up front with `docker pull harbor.bzd.gg/bzd/llm-toolbox:<tag>`.
 - Environment variables: `LAZY_MCP_IDLE_SECONDS` as above, and `LAZY_MCP_CACHE_DIR` to move the
   cache (default `${XDG_CACHE_HOME:-~/.cache}/llm-toolbox/lazy-mcp`, one `<entry>-<image tag>.json`
   file per server, mode `0600`).
 - Refresh the cache by deleting that directory, or by regenerating one entry:
-  `llm-toolbox mcp start <name> --refresh -- docker run -i --rm harbor.bzd.gg/bzd/llm-toolbox:slim mcp start <name>`.
+  `llm-toolbox mcp start <name> --refresh -- docker run -i --rm harbor.bzd.gg/bzd/llm-toolbox:<tag> mcp start <name>`.
 - `whatsapp` sets `LAZY_MCP_IDLE_SECONDS=0`: its pairing session degrades when the container is
   restarted, so it is never idle-killed.
 - Pi does not use the host shim: `pi-mcp.json` holds the plain `docker run ... mcp start <name>`
@@ -185,15 +188,18 @@ python3 scripts/test_validate_plugin.py
 # the package tests (pure + stdio integration)
 uv run pytest -q
 
-# build the two image targets
+# build the four image targets
 docker build --target slim -t harbor.bzd.gg/bzd/llm-toolbox:slim .
+docker build --target whatsapp -t harbor.bzd.gg/bzd/llm-toolbox:whatsapp .
+docker build --target audio -t harbor.bzd.gg/bzd/llm-toolbox:audio .
 docker build --target media -t harbor.bzd.gg/bzd/llm-toolbox:media .
 ```
 
 The single version source is `src/llm_toolbox/__init__.py` (`__version__`); `scripts/release.py`
-derives the plugin/marketplace/package versions, the README version cell, the buildx `slim-<ver>`
-and `media-<ver>` tags in `.woodpecker/build.yaml`, the skill `metadata.version`/`requires-mcp`
-frontmatter and `pi-mcp.json` from the plugin entries. Do not hand-edit those.
+derives the plugin/marketplace/package versions, the README version cell, the buildx
+`slim-<ver>`, `whatsapp-<ver>`, `audio-<ver>` and `media-<ver>` tags in `.woodpecker/build.yaml`, the
+skill `metadata.version`/`requires-mcp` frontmatter and `pi-mcp.json` from the plugin entries. Do not
+hand-edit those.
 
 ## Security
 

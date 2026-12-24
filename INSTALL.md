@@ -6,9 +6,8 @@ manifests. There are two ways to run the servers and one way to install the skil
 
 - **CLI** — install the package with `uv` or `pipx`, picking only the extras of the servers you
   use. The servers then run as local processes started by `llm-toolbox`.
-- **Docker** — pull `harbor.bzd.gg/bzd/llm-toolbox:slim` or `:media`; nothing but Docker is
-  needed on the host. `slim` covers every server except `storyboard-video`; `media` adds
-  `storyboard-video`.
+- **Docker** — pull the tag for the server you use (`harbor.bzd.gg/bzd/llm-toolbox:slim` for the
+  light servers, `:whatsapp`, `:audio`, `:media`); nothing but Docker is needed on the host.
 - **Skills only** — Markdown and JS files the agent reads; no Python and no Docker needed.
 
 ## Requirements
@@ -69,13 +68,16 @@ The extras are:
 
 ## Docker image
 
-One image, two targets built from `docker/Dockerfile` and published to
-`harbor.bzd.gg/bzd/llm-toolbox`:
+One image, four profile targets built from `docker/Dockerfile` and published to
+`harbor.bzd.gg/bzd/llm-toolbox`. Each server's extra lives in exactly one target; the light servers
+share `slim`.
 
 | Tag | Contents | Measured size |
 |---|---|---|
-| `slim` | `python:3.14-slim` + every server except `storyboard-video`, Tesseract with `por`/`eng`/`osd`, `libmagic1`, PyAV for WhatsApp voice notes (no system `ffmpeg`) | 633 MB |
-| `media` | `slim` + `storyboard-video`: headless Chromium shell, static `ffmpeg`/`ffprobe`, Pocket TTS binary and its baked weights (`/opt/hf`, offline), `tcc` + `libc6-dev`, Xvfb/xterm/xdotool and fonts | 1.89 GB |
+| `slim` | `python:3.14-slim` + the light servers (`vikunja`, `woodpecker`, `actual-budget`, `document-ocr`), Tesseract with `por`/`eng`/`osd` | 304 MB |
+| `whatsapp` | `python:3.14-slim` + `whatsapp`: neonize, `segno`, PyAV (voice notes, no system `ffmpeg`), `libmagic1` | 355 MB |
+| `audio` | `python:3.14-slim` + `audio-transcribe`: transcribe-cpp, `huggingface_hub`, `numpy`, PyAV | 400 MB |
+| `media` | `python:3.14-slim` + `storyboard-video`: headless Chromium shell, static `ffmpeg`/`ffprobe`, Pocket TTS binary and its baked weights (`/opt/hf`, offline), `tcc` + `libc6-dev`, Xvfb/xterm/xdotool and fonts | 1.39 GB |
 
 The entrypoint is `llm-toolbox`, so pass a subcommand:
 
@@ -87,7 +89,7 @@ docker run --rm harbor.bzd.gg/bzd/llm-toolbox:slim doctor
 
 The containers run as uid `10001`. Mount a server config read-only at `/config/config.json` (the
 default path) or point its `*_MCP_CONFIG` env var elsewhere; mount volumes at `/data` and `/work`.
-`harbor.bzd.gg/bzd/llm-toolbox:slim|media` move with releases — pin a versioned tag or digest when
+`harbor.bzd.gg/bzd/llm-toolbox:<tag>` move with releases — pin a versioned tag or digest when
 you need a fixed image. Per-server mounts (audio files, WhatsApp media/downloads, storyboard
 repo/music/sfx) are in the docs linked below.
 
@@ -284,11 +286,12 @@ Local checkout instead of a remote add:
 ```
 
 The plugin's MCP entries start each server through the CLI:
-`llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... llm-toolbox:slim|media mcp start <name>`
+`llm-toolbox mcp start <name> --lazy -- docker run -i --rm ... llm-toolbox:<tag> mcp start <name>`
 (and the `storyboard-video` / `storyboard-video-exec` pair). So keep the `llm-toolbox` CLI (see
-[Install the CLI](#install-the-cli)) and Docker on `PATH`; the containers are pulled on first use,
-and `actual-budget`, `woodpecker`, `vikunja`, `whatsapp`, `document-ocr` and `audio-transcribe`
-work from `slim` while the two storyboard entries use `media`. Each server's env var and config
+[Install the CLI](#install-the-cli)) and Docker on `PATH`; the containers are pulled on first use.
+`actual-budget`, `woodpecker`, `vikunja` and `document-ocr` use `slim`, `whatsapp` uses
+`whatsapp`, `audio-transcribe` uses `audio`, and the two storyboard entries use `media`. Each
+server's env var and config
 mount are described in its `docs/servers/<name>.md` page (and the plugin sets the env vars it
 needs itself).
 

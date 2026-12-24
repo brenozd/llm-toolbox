@@ -7,6 +7,44 @@ the old `slim` tag was stale). Handshakes were real stdio JSON-RPC (`initialize`
 `notifications/initialized` + `tools/list`); RSS is `docker stats --no-stream` idle working set 2 s
 after `tools/list`. Raw run details live in `.dev/package/measurements.md` (git-ignored).
 
+## Target split update — 2026-12-24
+
+Follow-up on the same host: `slim` now carries only the light servers (`vikunja`, `woodpecker`,
+`actual-budget`, `document-ocr`), and the heavy extras moved to their own profile targets
+(`whatsapp`, `audio`) while `media` carries only `storyboard-video`. Per-profile venvs drop the
+unused extras, Tesseract/libmagic stay out of unrelated targets, the Chromium locale packs are
+pruned to `en-US`/`pt-BR`, and site-packages `*.pyi`/`tests` are stripped. Plugin tags, CI build
+steps and `scripts/release.py` follow the four tags.
+
+| Artifact | Before (e5753bc) | After (4 profile targets) | Change |
+|---|---:|---:|---:|
+| `slim` | 633 MB (604.0 MiB) | 304 MB (289.8 MiB) | −329 MB (−52%) |
+| `whatsapp` | — (was in `slim`) | 355 MB (338.1 MiB) | new tag |
+| `audio` | — (was in `slim`) | 400 MB (381.9 MiB) | new tag |
+| `media` | 1.89 GB (1806.8 MiB) | 1.39 GB (1325.7 MiB) | −500 MB (−28%) |
+| slim+media apparent | 2411 MiB | 1694 MB (1615.5 MiB) | −795 MiB (−33%) |
+| all tags apparent | 2532 MiB (7 old images) | 2449 MB (2335.6 MiB) | −196 MB |
+
+Targets met: `slim` ≤ ~350 MB (304 MB) and `media` < 1.59 GB (1.39 GB). `media` is no longer a
+superset of `slim`; each server's extra lives in exactly one tag.
+
+Idle RSS (`docker stats` working set, MiB) and tool counts after `initialize` + `tools/list`:
+
+| Server | Target | Before idle | After idle | Tools |
+|---|---:|---:|---:|---:|
+| woodpecker | `slim` | 52.59 | 51.17 | 29 |
+| vikunja | `slim` | 51.71 | 50.74 | 9 |
+| actual-budget | `slim` | start-only | start-only | — |
+| document-ocr | `slim` | 56.20 | 55.57 | 1 |
+| whatsapp | `whatsapp` | 92.76 | 89.97 | 12 |
+| audio-transcribe | `audio` | 50.59 | 51.06 | 1 |
+| storyboard-video | `media` | 52.54 | 52.54 | 24 |
+
+`mcp list`/`doctor` in a target show unavailable extras as `extra=<name>:no`; `mcp start <name>`
+prints `llm-toolbox: cannot start <name>: extra '<extra>' is not installed ...` and exits 1. Verified
+on `slim` (`whatsapp`, `storyboard-video`) and `whatsapp` (`audio-transcribe`). Chromium still
+launches in `media` after the locale prune.
+
 ## Disk
 
 | Artifact | Size (`docker images`) | Image ID |
