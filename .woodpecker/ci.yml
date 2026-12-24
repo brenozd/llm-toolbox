@@ -27,11 +27,16 @@ steps:
       - uv run --no-sync ruff check .
       - uv run --no-sync ruff format --check .
 
-  # typecheck, test-unit and test-integration are chained (not parallel): running them
-  # alongside the media image build OOM-killed the agent (exit 137, pipelines 108/109).
+  # Kubernetes backend: steps get a small default memory limit and mypy/pytest were OOM-killed
+  # (exit 137, pipelines 108-112) even when running alone, so they request an explicit limit.
   typecheck:
     image: *python-image
     depends_on: [lint]
+    backend_options:
+      kubernetes: &k8s-mem
+        resources:
+          requests: {memory: 1Gi}
+          limits: {memory: 3Gi}
     commands:
       - *uv-path
       - uv run --no-sync mypy
@@ -39,6 +44,8 @@ steps:
   test-unit:
     image: *python-image
     depends_on: [typecheck]
+    backend_options:
+      kubernetes: *k8s-mem
     commands:
       - *uv-path
       # Pure tests only: no subprocesses, no network, no Docker.
@@ -48,6 +55,8 @@ steps:
   test-integration:
     image: *python-image
     depends_on: [test-unit]
+    backend_options:
+      kubernetes: *k8s-mem
     commands:
       - *uv-path
       # Stdio MCP handshakes against local fake HTTP upstreams, CLI subprocesses and lazy shim.
