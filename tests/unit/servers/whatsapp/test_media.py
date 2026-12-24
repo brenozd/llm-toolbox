@@ -3,7 +3,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-from whatsapp_mcp import media
+from llm_toolbox.servers.whatsapp import media
 
 PN = "5511999990000"
 
@@ -58,7 +58,7 @@ def test_shared_dir_is_group_readable_and_not_created():
         assert not (Path(d) / "downloads").exists()
         try:
             media.write_download(d, "MSG1", "a.ogg", b"x", str(Path(shared) / "missing"))
-        except (RuntimeError, OSError):
+        except RuntimeError, OSError:
             pass
         else:
             raise AssertionError("a missing shared dir must not be created")

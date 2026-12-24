@@ -1,21 +1,35 @@
-import os
+import math
 import stat
-import tempfile
+import struct
 import threading
+import wave
 from pathlib import Path
 
-from _fakes import FakeClient
-from whatsapp_mcp import audio, tools
-from whatsapp_mcp.config import WhatsAppConfig
-from whatsapp_mcp.store import Store
+import av
+import pytest
+
+from llm_toolbox.servers.whatsapp import audio, tools
+from llm_toolbox.servers.whatsapp.config import WhatsAppConfig
+from llm_toolbox.servers.whatsapp.store import Store
+from tests.unit.servers.whatsapp._fakes import FakeClient
 
 PN = "5511999990000"
 CHAT = f"{PN}@s.whatsapp.net"
 
 
+@pytest.fixture
+def d(tmp_path: Path) -> Path:
+    return tmp_path
+
+
 def make_config(d: Path, **over) -> WhatsAppConfig:
-    raw = {"data_dir": str(d / "data"), "media_dir": str(d / "media"), "allow_send": True,
-           "allowed_recipients": [PN], "max_media_bytes": 1024}
+    raw = {
+        "data_dir": str(d / "data"),
+        "media_dir": str(d / "media"),
+        "allow_send": True,
+        "allowed_recipients": [PN],
+        "max_media_bytes": 1024,
+    }
     raw |= over
     cfg = WhatsAppConfig.from_dict(raw)
     Path(cfg.media_dir).mkdir(parents=True, exist_ok=True)
@@ -65,8 +79,17 @@ def test_download_media(d):
     cfg = make_config(d, max_media_bytes=64)
     store = Store(cfg.data_dir)
     client = FakeClient(media=b"payload")
-    store.add_message(id="IMG1", chat_jid=CHAT, sender=CHAT, content="", timestamp="2024-01-01T10:00:00Z",
-                      media_type="image", filename="cat.jpg", file_length=7, raw=b"raw-proto")
+    store.add_message(
+        id="IMG1",
+        chat_jid=CHAT,
+        sender=CHAT,
+        content="",
+        timestamp="2024-01-01T10:00:00Z",
+        media_type="image",
+        filename="cat.jpg",
+        file_length=7,
+        raw=b"raw-proto",
+    )
     out = tools.download_media(cfg, store, client, "IMG1", CHAT)
     assert client.downloaded == [b"raw-proto"], client.downloaded
     path = Path(out["path"])
@@ -75,8 +98,17 @@ def test_download_media(d):
     assert out["content_is_untrusted"] is True and out["media_type"] == "image"
     again = tools.download_media(cfg, store, client, "IMG1", CHAT)
     assert again["path"] != out["path"], "downloads must never overwrite"
-    store.add_message(id="DOC2", chat_jid=CHAT, sender=CHAT, content="", timestamp="2024-01-02T10:00:00Z",
-                      media_type="document", filename="../../../evil.sh", file_length=7, raw=b"raw-proto")
+    store.add_message(
+        id="DOC2",
+        chat_jid=CHAT,
+        sender=CHAT,
+        content="",
+        timestamp="2024-01-02T10:00:00Z",
+        media_type="document",
+        filename="../../../evil.sh",
+        file_length=7,
+        raw=b"raw-proto",
+    )
     hostile = Path(tools.download_media(cfg, store, client, "DOC2", CHAT)["path"])
     assert hostile.parent.name == "downloads", hostile
     assert hostile.name.startswith("DOC2-") and "/" not in hostile.name, hostile
@@ -101,8 +133,17 @@ def test_download_media_size_cap_is_pre_download(d):
     cfg = make_config(d, max_media_bytes=8)
     store = Store(cfg.data_dir)
     client = FakeClient()
-    store.add_message(id="BIG", chat_jid=CHAT, sender=CHAT, content="", timestamp="2024-01-01T10:00:00Z",
-                      media_type="video", filename="big.mp4", file_length=9_000_000, raw=b"raw")
+    store.add_message(
+        id="BIG",
+        chat_jid=CHAT,
+        sender=CHAT,
+        content="",
+        timestamp="2024-01-01T10:00:00Z",
+        media_type="video",
+        filename="big.mp4",
+        file_length=9_000_000,
+        raw=b"raw",
+    )
     expect(lambda: tools.download_media(cfg, store, client, "BIG", CHAT), "max_media_bytes")
     assert client.downloaded == [], "must check file_length before downloading"
     store.close()
@@ -112,8 +153,17 @@ def test_download_media_refuses_unknown_length(d):
     cfg = make_config(d)
     store = Store(cfg.data_dir)
     client = FakeClient()
-    store.add_message(id="Z", chat_jid=CHAT, sender=CHAT, content="", timestamp="2024-01-01T10:00:00Z",
-                      media_type="video", filename="z.mp4", file_length=0, raw=b"raw")
+    store.add_message(
+        id="Z",
+        chat_jid=CHAT,
+        sender=CHAT,
+        content="",
+        timestamp="2024-01-01T10:00:00Z",
+        media_type="video",
+        filename="z.mp4",
+        file_length=0,
+        raw=b"raw",
+    )
     expect(lambda: tools.download_media(cfg, store, client, "Z", CHAT), "max_media_bytes")
     assert client.downloaded == []
     store.close()
@@ -182,16 +232,33 @@ def test_send_audio_message_transcodes_in_tempdir(d):
     store.close()
 
 
-def test_audio_ffmpeg_missing_is_reported(d):
-    src = d / "a.wav"
-    src.write_bytes(b"wav")
-    dst = d / "a.ogg"
-    real_path = os.environ.get("PATH", "")
-    os.environ["PATH"] = str(d)  # no ffmpeg anywhere
-    try:
-        expect(lambda: audio.convert_to_opus_ogg(src, dst), "ffmpeg")
-    finally:
-        os.environ["PATH"] = real_path
+def test_audio_conversion_rejects_corrupt_input(d):
+    src = d / "bad.wav"
+    src.write_bytes(b"not audio data")
+    dst = d / "bad.ogg"
+    expect(lambda: audio.convert_to_opus_ogg(src, dst), "audio conversion failed")
+    assert not dst.exists()
+
+
+def test_audio_conversion_encodes_opus_ogg(d):
+    src = d / "note.wav"
+    rate = 16000
+    with wave.open(str(src), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(
+            b"".join(struct.pack("<h", int(10000 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(rate))
+        )
+    dst = d / "note.ogg"
+    audio.convert_to_opus_ogg(src, dst)
+    assert dst.stat().st_size > 0
+    with av.open(str(dst)) as container:
+        stream = container.streams.audio[0]
+        assert stream.codec_context.name == "opus"
+        frames = list(container.decode(audio=0))
+    seconds = sum(frame.samples for frame in frames) / 48000
+    assert abs(seconds - 1.0) < 0.1, seconds
 
 
 def test_send_is_refused_when_disabled(d):
@@ -232,8 +299,7 @@ def test_load_messages_times_out_unsettled(d):
     def writer():
         i = 0
         while not stop.is_set():
-            store.add_message(id=f"W{i}", chat_jid=CHAT, sender=CHAT, content="x",
-                              timestamp="2024-01-01T10:00:00Z")
+            store.add_message(id=f"W{i}", chat_jid=CHAT, sender=CHAT, content="x", timestamp="2024-01-01T10:00:00Z")
             i += 1
             stop.wait(0.1)
 
@@ -289,23 +355,3 @@ def test_load_messages_requests_history_when_chat_given(d):
     out = tools.load_messages(store, FakeClient(), timeout_seconds=3, settle_seconds=1, chat_jid="120@g.us")
     assert out["connected"] is True and out["settled"] is True, out
     store.close()
-
-
-def main():
-    with tempfile.TemporaryDirectory() as tmp:
-        for fn in (test_check_recipient_and_allowlist, test_resolve_media_containment, test_download_media, test_request_history,
-                   test_download_media_size_cap_is_pre_download, test_download_media_refuses_unknown_length,
-                   test_send_message_stores_outgoing,
-                   test_send_file_kinds, test_send_audio_message_transcodes_in_tempdir,
-                   test_audio_ffmpeg_missing_is_reported, test_send_is_refused_when_disabled,
-                   test_check_connection, test_load_messages_settles_after_quiet_period,
-                   test_load_messages_times_out_unsettled, test_load_messages_not_connected_returns_without_raising,
-                   test_load_messages_clamps_args, test_load_messages_requests_history_when_chat_given):
-            sub = Path(tmp) / fn.__name__
-            sub.mkdir()
-            fn(sub)
-
-
-if __name__ == "__main__":
-    main()
-    print("ok")

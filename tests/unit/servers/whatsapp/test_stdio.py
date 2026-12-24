@@ -1,4 +1,5 @@
 """MCP stdout must carry JSON-RPC only, even when native code / a stray print writes to fd 1."""
+
 import json
 import subprocess
 import sys
@@ -8,19 +9,27 @@ from pathlib import Path
 PROBE = Path(__file__).with_name("_serve_probe.py")
 JUNK = ("JUNK-NATIVE-TO-FD1", "JUNK-PYTHON-PRINT", "JUNK-STDOUT-WRITE")
 
-INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}},
+}
 INITED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-CALL = {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {"name": "whatsapp_list_chats", "arguments": {}}}
+CALL = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "whatsapp_list_chats", "arguments": {}}}
 LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 
 
 def run_probe():
     # stdin stays open until the tools/list answer arrives, like a real client; EOF would cancel it
     with tempfile.TemporaryDirectory() as d:
-        proc = subprocess.Popen([sys.executable, str(PROBE), d], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            [sys.executable, str(PROBE), d],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         out = []
         try:
             for m in (INIT, INITED, LIST):
@@ -64,8 +73,13 @@ def test_handshake_lists_tools():
 def test_empty_list_result_is_an_object():
     # stdin stays open until the answer arrives, like a real client; EOF would cancel the call
     with tempfile.TemporaryDirectory() as d:
-        proc = subprocess.Popen([sys.executable, str(PROBE), d], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True)
+        proc = subprocess.Popen(
+            [sys.executable, str(PROBE), d],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
         try:
             for m in (INIT, INITED, CALL):
                 proc.stdin.write(json.dumps(m) + "\n")
