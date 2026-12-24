@@ -24,15 +24,15 @@ steps:
     depends_on: [deps]
     commands:
       - *uv-path
-      - uv run ruff check .
-      - uv run ruff format --check .
+      - uv run --no-sync ruff check .
+      - uv run --no-sync ruff format --check .
 
   typecheck:
     image: *python-image
     depends_on: [deps]
     commands:
       - *uv-path
-      - uv run mypy
+      - uv run --no-sync mypy
 
   test-unit:
     image: *python-image
@@ -40,7 +40,7 @@ steps:
     commands:
       - *uv-path
       # Pure tests only: no subprocesses, no network, no Docker.
-      - uv run pytest -q -m 'not integration and not live'
+      - uv run --no-sync pytest -q -m 'not integration and not live'
 
   test-integration:
     image: *python-image
@@ -48,7 +48,7 @@ steps:
     commands:
       - *uv-path
       # Stdio MCP handshakes against local fake HTTP upstreams, CLI subprocesses and lazy shim.
-      - uv run pytest -q -m integration
+      - uv run --no-sync pytest -q -m integration
 
   build:
     image: *python-image
