@@ -11,11 +11,14 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from typing import IO
 
 from . import __version__, config, registry
 from .mcp import start as mcp_start
+from .types import JsonObject
 
-EXTRA_MODULES = {
+EXTRA_MODULES: dict[str, str | None] = {
     "actual": "actual",
     "whatsapp": "neonize",
     "audio": "transcribe_cpp",
@@ -36,18 +39,18 @@ def extra_installed(spec: registry.ServerSpec) -> bool:
         return True
     try:
         return importlib.util.find_spec(module) is not None
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         return False
 
 
 def server_module_available(spec: registry.ServerSpec) -> bool:
     try:
         return importlib.util.find_spec(f"{spec.module}.server") is not None
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         return False
 
 
-def config_state(spec: registry.ServerSpec) -> dict:
+def config_state(spec: registry.ServerSpec) -> JsonObject:
     resolved = config.resolve(spec)
     return {
         "path": resolved.path,
@@ -57,66 +60,115 @@ def config_state(spec: registry.ServerSpec) -> dict:
     }
 
 
-def _probe(spec: registry.ServerSpec) -> dict:
+def _pump(stream: IO[str], sink: Callable[[str], None]) -> None:
+    for line in stream:
+        sink(line)
+
+
+def _set_daemon_thread(target: Callable[..., None], *args: object) -> None:
+    threading.Thread(target=target, args=args, daemon=True).start()
+
+
+def _wait_for_reply(
+    lines: queue.Queue[str],
+    proc: subprocess.Popen[str],
+    rid: int,
+    deadline: float,
+) -> JsonObject | None:
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        try:
+            line = lines.get(timeout=min(left, 0.2))
+        except queue.Empty:
+            if proc.poll() is not None:
+                return None
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(msg, dict) and msg.get("id") == rid:
+            return msg
+    return None
+
+
+def _send_msg(stdin: IO[str], msg: JsonObject) -> None:
+    stdin.write(json.dumps(msg) + "\n")
+    stdin.flush()
+
+
+def _probe_exchange(
+    stdin: IO[str],
+    proc: subprocess.Popen[str],
+    lines: queue.Queue[str],
+    deadline: float,
+) -> JsonObject:
+    _send_msg(
+        stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "llm-toolbox-doctor", "version": __version__},
+            },
+        },
+    )
+    if _wait_for_reply(lines, proc, 1, deadline) is None:
+        msg = "initialize timed out"
+        raise TimeoutError(msg)
+    _send_msg(stdin, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+    _send_msg(stdin, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    reply = _wait_for_reply(lines, proc, 2, deadline)
+    result = reply.get("result") if reply is not None else None
+    if not isinstance(result, dict):
+        msg = "tools/list failed"
+        raise TimeoutError(msg)
+    raw_tools = result.get("tools") or []
+    tools = [t.get("name") for t in raw_tools if isinstance(t, dict)]
+    return {"ok": True, "tools": tools}
+
+
+def _probe(spec: registry.ServerSpec) -> JsonObject:
     resolved = config.resolve(spec)
     env = {**os.environ, **{k: v for k, v in spec.env_defaults.items() if k not in os.environ}}
     if spec.config_env and resolved.path:
         env[spec.config_env] = resolved.path
     try:
-        proc = subprocess.Popen(
+        # fixed argv: the current interpreter runs our own package entry point
+        proc = subprocess.Popen(  # noqa: S603
             [sys.executable, "-m", "llm_toolbox", "mcp", "start", spec.name],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
         )
     except OSError as exc:
         return {"ok": False, "error": str(exc)}
-    lines: queue.Queue = queue.Queue()
-    errors: list[str] = []
-    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
-    threading.Thread(target=lambda: [errors.append(line) for line in proc.stderr], daemon=True).start()
-    deadline = time.monotonic() + PROBE_TIMEOUT
-
-    def send(msg: dict) -> None:
-        proc.stdin.write(json.dumps(msg) + "\n")
-        proc.stdin.flush()
-
-    def wait_for(rid: int):
-        while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return None
-            try:
-                line = lines.get(timeout=min(left, 0.2))
-            except queue.Empty:
-                if proc.poll() is not None:
-                    return None
-                continue
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(msg, dict) and msg.get("id") == rid:
-                return msg
-
     try:
-        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2024-11-05", "capabilities": {},
-            "clientInfo": {"name": "llm-toolbox-doctor", "version": __version__}}})
-        if wait_for(1) is None:
-            raise TimeoutError("initialize timed out")
-        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        reply = wait_for(2)
-        if reply is None or not isinstance(reply.get("result"), dict):
-            raise TimeoutError("tools/list failed")
-        tools = [t.get("name") for t in reply["result"].get("tools") or []]
-        return {"ok": True, "tools": tools}
-    except (OSError, ValueError, TimeoutError) as exc:
-        tail = [line.strip() for line in errors if line.strip()][-1:]
-        return {"ok": False, "error": f"{exc}{': ' + tail[0] if tail else ''}"}
+        stdin, stdout, stderr = proc.stdin, proc.stdout, proc.stderr
+        if stdin is None or stdout is None or stderr is None:
+            return {"ok": False, "error": "cannot open stdio pipes"}
+        lines: queue.Queue[str] = queue.Queue()
+        errors: list[str] = []
+        _set_daemon_thread(_pump, stdout, lines.put)
+        _set_daemon_thread(_pump, stderr, errors.append)
+        deadline = time.monotonic() + PROBE_TIMEOUT
+        try:
+            return _probe_exchange(stdin, proc, lines, deadline)
+        except (OSError, ValueError, TimeoutError) as exc:
+            tail = [line.strip() for line in errors if line.strip()][-1:]
+            return {"ok": False, "error": f"{exc}{': ' + tail[0] if tail else ''}"}
     finally:
         try:
-            proc.stdin.close()
+            if proc.stdin is not None:
+                proc.stdin.close()
         except OSError:
             pass
         try:
@@ -126,40 +178,43 @@ def _probe(spec: registry.ServerSpec) -> dict:
             proc.wait(timeout=5)
 
 
-def _list_command(args) -> int:
-    rows = []
+def _list_command(args: argparse.Namespace) -> int:
+    rows: list[JsonObject] = []
     for spec in registry.SERVERS:
         state = config_state(spec)
-        rows.append({
-            "name": spec.name,
-            "module": spec.module,
-            "extra": spec.extra,
-            "extra_installed": extra_installed(spec),
-            "lazy_idle_seconds": spec.lazy_idle_seconds,
-            "config": state,
-        })
+        rows.append(
+            {
+                "name": spec.name,
+                "module": spec.module,
+                "extra": spec.extra,
+                "extra_installed": extra_installed(spec),
+                "lazy_idle_seconds": spec.lazy_idle_seconds,
+                "config": state,
+            }
+        )
     if args.json:
         print(json.dumps(rows, indent=2))
         return 0
     for row in rows:
         installed = "yes" if row["extra_installed"] else "no"
         state = row["config"]
-        status = "valid" if state["valid"] else (state["error"] or "invalid")
+        error = state["error"] if isinstance(state, dict) else None
+        status = "valid" if isinstance(state, dict) and state["valid"] else (error or "invalid")
         print(f"{row['name']}\textra={row['extra'] or '-'}:{installed}\tconfig={status}")
     return 0
 
 
-def _start_command(args) -> int:
+def _start_command(args: argparse.Namespace, child: list[str]) -> int:
     try:
         spec = registry.get(args.name)
     except KeyError as exc:
         print(f"llm-toolbox: {exc.args[0]}", file=sys.stderr)
         return 2
-    if args.child and not (args.lazy or args.refresh):
+    if child and not (args.lazy or args.refresh):
         print("llm-toolbox: child command after `--` requires --lazy", file=sys.stderr)
         return 2
     if args.lazy or args.refresh:
-        return mcp_start.run_lazy(spec, refresh=args.refresh, child=args.child)
+        return mcp_start.run_lazy(spec, refresh=args.refresh, child=child)
     try:
         return mcp_start.run_server(spec)
     except Exception as exc:  # noqa: BLE001 - CLI boundary: report and fail
@@ -167,28 +222,33 @@ def _start_command(args) -> int:
         return 1
 
 
-def _config_command(args) -> int:
+def _config_command(args: argparse.Namespace) -> int:
     try:
         spec = registry.get(args.name)
     except KeyError as exc:
         print(f"llm-toolbox: {exc.args[0]}", file=sys.stderr)
         return 2
     resolved = config.resolve(spec)
-    print(json.dumps({
-        "name": spec.name,
-        "path": resolved.path,
-        "exists": resolved.exists,
-        "valid": resolved.valid,
-        "error": resolved.error,
-        "config": resolved.redacted,
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "name": spec.name,
+                "path": resolved.path,
+                "exists": resolved.exists,
+                "valid": resolved.valid,
+                "error": resolved.error,
+                "config": resolved.redacted,
+            },
+            indent=2,
+        )
+    )
     return 0 if resolved.valid else 1
 
 
-def _doctor_command(args) -> int:
-    entries = []
+def _doctor_command(args: argparse.Namespace) -> int:
+    entries: list[JsonObject] = []
     for spec in registry.SERVERS:
-        entry = {
+        entry: JsonObject = {
             "name": spec.name,
             "extra": spec.extra,
             "extra_installed": extra_installed(spec),
@@ -204,22 +264,33 @@ def _doctor_command(args) -> int:
         return 0
     for entry in entries:
         state = entry["config"]
-        config_text = "valid" if state["valid"] else (state["error"] or "invalid")
-        bins = " ".join(f"{k}={'ok' if v else 'missing'}" for k, v in entry["system_bins"].items())
-        line = (f"{entry['name']}\textra={entry['extra'] or '-'}:"
-                f"{'yes' if entry['extra_installed'] else 'no'}"
-                f"\tserver={'yes' if entry['server_module'] else 'no'}"
-                f"\tconfig={config_text}")
+        config_text = (
+            "valid"
+            if isinstance(state, dict) and state["valid"]
+            else ((state["error"] if isinstance(state, dict) else None) or "invalid")
+        )
+        system_bins = entry["system_bins"]
+        bins = " ".join(
+            f"{k}={'ok' if v else 'missing'}" for k, v in (system_bins.items() if isinstance(system_bins, dict) else ())
+        )
+        line = (
+            f"{entry['name']}\textra={entry['extra'] or '-'}:"
+            f"{'yes' if entry['extra_installed'] else 'no'}"
+            f"\tserver={'yes' if entry['server_module'] else 'no'}"
+            f"\tconfig={config_text}"
+        )
         if bins:
             line += f"\t{bins}"
         if args.probe:
             probe = entry["probe"]
-            line += f"\tprobe={'ok' if probe['ok'] else 'fail: ' + str(probe.get('error'))}"
+            ok = isinstance(probe, dict) and probe.get("ok")
+            error = probe.get("error") if isinstance(probe, dict) else None
+            line += f"\tprobe={'ok' if ok else 'fail: ' + str(error)}"
         print(line)
     return 0
 
 
-def _login_command(args) -> int:
+def _login_command(args: argparse.Namespace) -> int:
     if args.name != "whatsapp":
         print(f"llm-toolbox: no login for {args.name!r}", file=sys.stderr)
         return 2
@@ -262,14 +333,13 @@ def main(argv: list[str] | None = None) -> int:
     child: list[str] = []
     if "--" in raw:
         split = raw.index("--")
-        raw, child = raw[:split], raw[split + 1:]
+        raw, child = raw[:split], raw[split + 1 :]
     parser = build_parser()
     args = parser.parse_args(raw)
     if args.command == "mcp":
         if args.mcp_command == "list":
             return _list_command(args)
-        args.child = child
-        return _start_command(args)
+        return _start_command(args, child)
     if child:
         parser.error("unexpected arguments after `--`")
     if args.command == "config":

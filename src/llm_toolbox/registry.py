@@ -98,4 +98,5 @@ def get(name: str) -> ServerSpec:
     try:
         return BY_NAME[name]
     except KeyError:
-        raise KeyError(f"unknown server: {name}") from None
+        msg = f"unknown server: {name}"
+        raise KeyError(msg) from None

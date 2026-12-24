@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lazy MCP shim: keep the docker MCP server stopped until a tool is actually called.
+"""
+Lazy MCP shim: keep the docker MCP server stopped until a tool is actually called.
 
     lazy-mcp.py --name <entry> [--refresh] -- docker run -i --rm ... image:tag
 
@@ -14,10 +15,12 @@ Env:
 
 Stdlib only, Python 3.9+. Never chdir's: the docker args may mount ${PWD}.
 """
+
 from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import copy
 import json
 import os
@@ -27,6 +30,10 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
+from types import FrameType
+
+from .types import JsonObject, JsonValue
 
 SCHEMA = 1
 INTERNAL = "lazy-mcp:"
@@ -39,6 +46,7 @@ POLL = 0.25
 STOP_WAIT = 10.0
 KILL_WAIT = 5.0
 STDERR_TAIL = 20
+RUN_ARGS_AT = 2
 # request method -> (cache field, list result field)
 LISTS = {
     "tools/list": ("tools", "tools"),
@@ -47,7 +55,7 @@ LISTS = {
     "prompts/list": ("prompts", "prompts"),
 }
 LIST_KEYS = ("tools", "resources", "resourceTemplates", "prompts")
-MISS = object()
+Rid = object
 
 
 def _slot(value: str) -> str:
@@ -70,7 +78,7 @@ def image_tag(argv: list[str]) -> str:
     return last.rsplit(":", 1)[1] if ":" in last else "latest"
 
 
-def patch_capabilities(result: dict) -> dict:
+def patch_capabilities(result: JsonObject) -> JsonObject:
     """Same server, but we can push updates: the cache gets rewritten on change."""
     caps = result.setdefault("capabilities", {})
     caps.setdefault("tools", {})["listChanged"] = True
@@ -82,7 +90,7 @@ def tail_of(tail: str) -> str:
     return f" ({tail})" if tail else ""
 
 
-def _dumps(msg: dict) -> str:
+def _dumps(msg: JsonObject) -> str:
     return json.dumps(msg, separators=(",", ":"))
 
 
@@ -99,11 +107,11 @@ class Cache:
         self.image = argv[-1] if argv else ""
         self.path = os.path.join(self.dir, f"{_slot(name)}-{_slot(image_tag(argv))}.json")
 
-    def load(self):
+    def load(self) -> JsonObject | None:
         try:
             with open(self.path, encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
+                data: JsonObject = json.load(fh)
+        except OSError, ValueError:
             return None
         if not isinstance(data, dict) or data.get("schema") != SCHEMA:
             return None
@@ -111,8 +119,8 @@ class Cache:
             return None
         return data
 
-    def build(self, initialize: dict, lists: dict) -> dict:
-        data = {
+    def build(self, initialize: JsonObject, lists: JsonObject) -> JsonObject:
+        data: JsonObject = {
             "schema": SCHEMA,
             "name": self.name,
             "image": self.image,
@@ -122,12 +130,10 @@ class Cache:
         data.update({k: lists.get(k) for k in LIST_KEYS})
         return data
 
-    def save(self, data: dict) -> None:
+    def save(self, data: JsonObject) -> None:
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(self.dir, 0o700)
-        except OSError:
-            pass
         tmp = f"{self.path}.tmp{os.getpid()}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -136,7 +142,8 @@ class Cache:
         self._drop_stale()
 
     def _drop_stale(self) -> None:
-        """One cache file per entry: a new image tag invalidates the old one.
+        """
+        One cache file per entry: a new image tag invalidates the old one.
 
         The file name is only a cheap prefilter. Whether a file belongs to this entry
         is decided by the `name` field inside it, because entries whose names share a
@@ -152,17 +159,15 @@ class Cache:
             if not (name.startswith(prefix) and name.endswith(".json")) or path == self.path:
                 continue
             if self._belongs_to_us(path):
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(path)
-                except OSError:
-                    pass
 
     def _belongs_to_us(self, path: str) -> bool:
         """Read the cache file's own `name`; never trust the file name alone."""
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return False  # unreadable: leave it, it may be another entry's cache
         return isinstance(data, dict) and data.get("name") == self.name
 
@@ -178,16 +183,16 @@ class Shim:
         self.out_lock = threading.Lock()
         self.in_lock = threading.Lock()
         self.state = "idle"  # idle | starting | running
-        self.proc = None
-        self.container = None
-        self.queue = []  # (msg, raw line) waiting for a spawn, flushed in order
-        self.inflight = set()
-        self.client_params = None
-        self.internal = {}
+        self.proc: subprocess.Popen[str] | None = None
+        self.container: str | None = None
+        self.queue: list[tuple[JsonObject, str]] = []  # waiting for a spawn, flushed in order
+        self.inflight: set[object] = set()
+        self.client_params: JsonObject | None = None
+        self.internal: dict[str, list[JsonObject | None]] = {}
         self.seq = 0
         self.spawns = 0
         self.last_activity = time.time()
-        self.stderr_tail = collections.deque(maxlen=STDERR_TAIL)
+        self.stderr_tail: collections.deque[str] = collections.deque(maxlen=STDERR_TAIL)
         self.closing = False
         self.idle = self._idle_seconds()
 
@@ -202,7 +207,7 @@ class Shim:
             return DEFAULT_IDLE
 
     # -- client side -------------------------------------------------------
-    def _write(self, msg: dict) -> None:
+    def _write(self, msg: JsonObject) -> None:
         with self.out_lock:
             sys.stdout.write(_dumps(msg) + "\n")
             sys.stdout.flush()
@@ -214,10 +219,10 @@ class Shim:
             sys.stdout.write(line)
             sys.stdout.flush()
 
-    def reply(self, rid, result: dict) -> None:
+    def reply(self, rid: Rid, result: JsonObject) -> None:
         self._write({"jsonrpc": "2.0", "id": rid, "result": result})
 
-    def fail(self, rid, message: str) -> None:
+    def fail(self, rid: Rid, message: str) -> None:
         self._write({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": message}})
 
     # -- child side --------------------------------------------------------
@@ -238,7 +243,7 @@ class Shim:
             try:
                 proc.stdin.write(line)
                 proc.stdin.flush()
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 return False
         self._touch()
         return True
@@ -248,10 +253,10 @@ class Shim:
         # shortcut: only the plain `docker run ...` shape gets a name, so an idle stop can
         # `docker rm -f` a container whose stdin EOF it ignored. Anything else is left alone.
         named = any(a == "--name" or a.startswith("--name=") for a in argv)
-        if len(argv) >= 2 and os.path.basename(argv[0]) == "docker" and argv[1] == "run" and not named:
+        if len(argv) >= RUN_ARGS_AT and Path(argv[0]).name == "docker" and argv[1] == "run" and not named:
             self.spawns += 1
             self.container = f"lazy-mcp-{_slot(self.name)}-{os.getpid()}-{self.spawns}"
-            argv[2:2] = ["--name", self.container]
+            argv[RUN_ARGS_AT:RUN_ARGS_AT] = ["--name", self.container]
         else:
             self.container = None
         return argv
@@ -260,7 +265,7 @@ class Shim:
         argv = self._docker_argv()
         self.stderr_tail.clear()
         try:
-            proc = subprocess.Popen(
+            proc = subprocess.Popen(  # noqa: S603 - argv is the configured server command
                 argv,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -271,42 +276,49 @@ class Shim:
                 bufsize=1,
             )
         except OSError as exc:
-            raise SpawnError(f"cannot start {argv[0]}: {exc}")
+            msg = f"cannot start {argv[0]}: {exc}"
+            raise SpawnError(msg) from exc
         with self.lock:
             self.proc = proc
         threading.Thread(target=self._read_stdout, args=(proc,), daemon=True).start()
         threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
 
-    def _read_stderr(self, proc) -> None:
+    def _read_stderr(self, proc: subprocess.Popen[str]) -> None:
+        stderr = proc.stderr
+        if stderr is None:
+            return
         try:
-            for line in proc.stderr:
+            for line in stderr:
                 self.stderr_tail.append(line)
                 sys.stderr.write(line)
             sys.stderr.flush()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
 
-    def _read_stdout(self, proc) -> None:
+    def _read_stdout(self, proc: subprocess.Popen[str]) -> None:
+        stdout = proc.stdout
+        if stdout is None:
+            return
         try:
-            for line in proc.stdout:
-                line = line.rstrip("\n")
-                if not line.strip():
+            for raw in stdout:
+                text = raw.rstrip("\n")
+                if not text.strip():
                     continue
                 self._touch()
                 try:
-                    msg = json.loads(line)
+                    msg = json.loads(text)
                 except ValueError:
                     msg = None
                 if not isinstance(msg, dict):
-                    self._write_raw(line)
+                    self._write_raw(text)
                     continue
-                self._from_child(msg, line)
-        except (OSError, ValueError):
+                self._from_child(msg, text)
+        except OSError, ValueError:
             pass
         finally:
             self._child_gone(proc)
 
-    def _from_child(self, msg: dict, line: str) -> None:
+    def _from_child(self, msg: JsonObject, line: str) -> None:
         rid = msg.get("id")
         if isinstance(rid, str) and rid.startswith(INTERNAL):
             with self.cond:
@@ -333,7 +345,7 @@ class Shim:
             self.inflight.discard(rid)
         self._write_raw(line)
 
-    def _child_gone(self, proc) -> None:
+    def _child_gone(self, proc: subprocess.Popen[str]) -> None:
         with self.lock:
             if self.proc is not proc:
                 return  # an intentional stop already reset the state
@@ -352,38 +364,46 @@ class Shim:
             msg = "lazy-mcp: MCP server exited before answering"
             self.fail(rid, msg + (" (" + tail + ")" if tail else ""))
 
-    def _request(self, method: str, params, timeout: float) -> dict:
+    def _request(self, method: str, params: JsonObject | None, timeout: float) -> JsonObject:
         """Internal (never forwarded) request to the child, used by the handshake."""
         with self.lock:
             self.seq += 1
             iid = INTERNAL + str(self.seq)
-            slot = [None]
+            slot: list[JsonObject | None] = [None]
             self.internal[iid] = slot
-        msg = {"jsonrpc": "2.0", "id": iid, "method": method}
+        msg: JsonObject = {"jsonrpc": "2.0", "id": iid, "method": method}
         if params is not None:
             msg["params"] = params
         if not self._write_child(_dumps(msg)):
             with self.lock:
                 self.internal.pop(iid, None)
-            raise SpawnError("the MCP server is not accepting input")
+            error_text = "the MCP server is not accepting input"
+            raise SpawnError(error_text)
         deadline = time.time() + timeout
         with self.cond:
             while slot[0] is None:
                 left = deadline - time.time()
                 if left <= 0 or self.closing:
                     self.internal.pop(iid, None)
-                    raise SpawnError(f"timeout waiting for {method}")
+                    error_text = f"timeout waiting for {method}"
+                    raise SpawnError(error_text)
                 self.cond.wait(left)
         with self.lock:
             self.internal.pop(iid, None)
         resp = slot[0]
+        if resp is None:
+            error_text = f"{method} failed: empty response"
+            raise SpawnError(error_text)
         if "error" in resp:
-            err = resp["error"] or {}
-            raise SpawnError(f"{method} failed: {err.get('message') or err}")
-        return resp.get("result") or {}
+            err = resp["error"] if isinstance(resp["error"], dict) else {}
+            error_text = f"{method} failed: {err.get('message') or err}"
+            raise SpawnError(error_text)
+        result = resp.get("result")
+        return result if isinstance(result, dict) else {}
 
-    def _list(self, method: str, key: str) -> list:
-        items, cursor = [], None
+    def _list(self, method: str, key: str) -> list[JsonValue]:
+        items: list[JsonValue] = []
+        cursor: JsonValue = None
         while True:
             result = self._request(method, {"cursor": cursor} if cursor else None, LIST_TIMEOUT)
             items.extend(result.get(key) or [])
@@ -391,34 +411,29 @@ class Shim:
             if not cursor:
                 return items  # cached lists carry no nextCursor
 
-    def _fetch_lists(self, initialize: dict) -> dict:
+    def _fetch_lists(self, initialize: JsonObject) -> JsonObject:
         caps = initialize.get("capabilities") or {}
-        lists = {key: None for key in LIST_KEYS}
+        lists: JsonObject = dict.fromkeys(LIST_KEYS)
         try:
             lists["tools"] = self._list("tools/list", "tools")
         except SpawnError:
             lists["tools"] = None  # forward at runtime
         if "resources" in caps:
-            for method, key in (("resources/list", "resources"),
-                                ("resources/templates/list", "resourceTemplates")):
-                try:
+            for method, key in (("resources/list", "resources"), ("resources/templates/list", "resourceTemplates")):
+                with contextlib.suppress(SpawnError):
                     lists[key] = self._list(method, key)
-                except SpawnError:
-                    pass
         if "prompts" in caps:
-            try:
+            with contextlib.suppress(SpawnError):
                 lists["prompts"] = self._list("prompts/list", "prompts")
-            except SpawnError:
-                pass
         return lists
 
-    def _handshake(self, params: dict):
+    def _handshake(self, params: JsonObject) -> tuple[JsonObject, JsonObject]:
         self._start_child()
         initialize = self._request("initialize", copy.deepcopy(params), INIT_TIMEOUT)
         self._write_child(_dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         return initialize, self._fetch_lists(initialize)
 
-    def _stop_child(self, reason: str = "idle") -> None:
+    def _stop_child(self, _reason: str = "idle") -> None:
         with self.lock:
             proc, name = self.proc, self.container
             self.proc = None
@@ -428,28 +443,32 @@ class Shim:
         try:
             if proc.stdin is not None:
                 proc.stdin.close()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
         try:
             proc.wait(timeout=STOP_WAIT)
-            return
         except subprocess.TimeoutExpired:
             pass
+        else:
+            return
         proc.terminate()
         try:
             proc.wait(timeout=KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
             return
-        except subprocess.TimeoutExpired:
-            pass
         proc.kill()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=KILL_WAIT)
-        except subprocess.TimeoutExpired:
-            pass
         if name:
             # the docker CLI is gone but the container may still hold the stdio pipes
-            subprocess.run(["docker", "rm", "-f", name], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(  # noqa: S603 - fixed argv, no shell
+                ["docker", "rm", "-f", name],  # noqa: S607 - docker resolved from PATH
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
     def _idle_loop(self) -> None:
         while not self.closing:
@@ -463,19 +482,19 @@ class Shim:
             self._stop_child("idle")
 
     # -- message handling --------------------------------------------------
-    def _from_cache(self, method: str):
+    def _from_cache(self, method: str) -> JsonObject | None:
         entry = LISTS.get(method)
         if entry is None:
-            return MISS
+            return None
         data = self.cached
         if data is None:
-            return MISS
+            return None
         items = data.get(entry[0])
         if items is None:
-            return MISS  # never captured or failed: ask the real server
+            return None  # never captured or failed: ask the real server
         return {entry[1]: copy.deepcopy(items)}
 
-    def _initialize(self, rid, params: dict) -> None:
+    def _initialize(self, rid: Rid, params: JsonObject) -> None:
         self.client_params = params
         data = self.cached
         if data is not None and isinstance(data.get("initialize"), dict):
@@ -495,7 +514,7 @@ class Shim:
             self.state = "running" if self.proc is not None else "idle"
         self.reply(rid, patch_capabilities(copy.deepcopy(initialize)))
 
-    def _remember(self, initialize: dict, lists: dict) -> bool:
+    def _remember(self, initialize: JsonObject, lists: JsonObject) -> bool:
         """Cache the handshake result; True when it moved away from an existing cache."""
         data = self.cache.build(initialize, lists)
         with self.lock:
@@ -509,10 +528,16 @@ class Shim:
         return changed
 
     def _spawn_then_flush(self) -> None:
-        params = self.client_params
-        if not isinstance(params, dict):
-            params = {"protocolVersion": "2024-11-05", "capabilities": {},
-                      "clientInfo": {"name": "lazy-mcp", "version": "1"}}
+        params: JsonObject = (
+            self.client_params
+            if isinstance(self.client_params, dict)
+            else {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "lazy-mcp", "version": "1"},
+            }
+        )
+
         try:
             initialize, lists = self._handshake(params)
         except SpawnError as exc:
@@ -543,8 +568,9 @@ class Shim:
             for msg, raw in queued:
                 self._deliver(msg, raw)
 
-    def _take_stranded(self) -> list:
-        """Requests queued while the failed flush was stopping the child.
+    def _take_stranded(self) -> list[JsonObject]:
+        """
+        Requests queued while the failed flush was stopping the child.
 
         Draining the queue and flipping to "idle" cannot share one lock hold (the stop
         waits on the child), so a request can land in between with no flush thread left
@@ -556,7 +582,7 @@ class Shim:
             queued, self.queue = self.queue, []
         return [msg for msg, _ in queued]
 
-    def _deliver(self, msg: dict, raw: str) -> None:
+    def _deliver(self, msg: JsonObject, raw: str) -> None:
         """Send a client request to the child, tracked so its death cannot lose the answer."""
         rid = msg.get("id")
         if rid is not None:
@@ -570,8 +596,9 @@ class Shim:
         if mine:
             self.fail(rid, "lazy-mcp: the MCP server is not available")
 
-    def _enqueue(self, msg: dict, raw: str, start: bool) -> None:
-        """Queue for a spawn in flight, or deliver if the flush finished meanwhile.
+    def _enqueue(self, msg: JsonObject, raw: str, *, start: bool) -> None:
+        """
+        Queue for a spawn in flight, or deliver if the flush finished meanwhile.
 
         The caller's state check races with `_spawn_then_flush` draining the queue and
         flipping to "running", so it is re-checked under the lock here: queueing after
@@ -588,7 +615,7 @@ class Shim:
         elif start:
             threading.Thread(target=self._spawn_then_flush, daemon=True).start()
 
-    def _forward(self, msg: dict, raw: str) -> None:
+    def _forward(self, msg: JsonObject, raw: str) -> None:
         with self.lock:
             state = self.state
         if state == "running":
@@ -596,7 +623,7 @@ class Shim:
             return
         self._enqueue(msg, raw, start=state == "idle")
 
-    def _notification(self, msg: dict, raw: str) -> None:
+    def _notification(self, msg: JsonObject, raw: str) -> None:
         method = msg.get("method")
         if method == "notifications/initialized":
             return  # the handshake already sent ours
@@ -608,7 +635,7 @@ class Shim:
         if not self._write_child(raw) and method != "notifications/cancelled":
             return  # child down: nothing to tell it, and we must not spawn for a notification
 
-    def handle(self, msg: dict, raw: str) -> None:
+    def handle(self, msg: JsonObject, raw: str) -> None:
         self._touch()
         method = msg.get("method")
         rid = msg.get("id")
@@ -625,7 +652,7 @@ class Shim:
             self._initialize(rid, msg.get("params") or {})
             return
         cached = self._from_cache(method)
-        if cached is not MISS:
+        if cached is not None:
             self.reply(rid, cached)
             return
         self._forward(msg, raw)
@@ -634,28 +661,31 @@ class Shim:
     def serve(self) -> None:
         threading.Thread(target=self._idle_loop, daemon=True).start()
         try:
-            for raw in sys.stdin:
-                raw = raw.rstrip("\n")
-                if not raw.strip():
+            for line in sys.stdin:
+                text = line.rstrip("\n")
+                if not text.strip():
                     continue
                 try:
-                    msg = json.loads(raw)
+                    msg = json.loads(text)
                 except ValueError:
                     continue
                 if not isinstance(msg, dict):
                     continue
                 try:
-                    self.handle(msg, raw)
+                    self.handle(msg, text)
                 except Exception as exc:  # noqa: BLE001 - one bad message must not end the session
                     sys.stderr.write(f"lazy-mcp: {exc}\n")
-        except (OSError, KeyboardInterrupt):
+        except OSError, KeyboardInterrupt:
             pass
         finally:
             self.shutdown(0)
 
     def refresh(self) -> int:
-        params = {"protocolVersion": "2024-11-05", "capabilities": {},
-                  "clientInfo": {"name": "lazy-mcp", "version": "1"}}
+        params = {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "lazy-mcp", "version": "1"},
+        }
         try:
             initialize, lists = self._handshake(params)
         except SpawnError as exc:
@@ -666,8 +696,7 @@ class Shim:
         self._remember(initialize, lists)
         self._stop_child("refresh")
         sys.stderr.write(
-            f"lazy-mcp: cached {len(lists.get('tools') or [])} tools for {self.name}"
-            f" in {self.cache.path}\n"
+            f"lazy-mcp: cached {len(lists.get('tools') or [])} tools for {self.name} in {self.cache.path}\n"
         )
         return 0
 
@@ -677,25 +706,23 @@ class Shim:
         try:
             sys.stdout.flush()
             sys.stderr.flush()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
         os._exit(code)
 
 
-def parse_args(argv):
+def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="lazy-mcp.py",
         description="Serve an MCP server's metadata from a cache and spawn the real "
-                    "server (docker run) only on first use.",
+        "server (docker run) only on first use.",
         epilog="Example: lazy-mcp.py --name whatsapp --refresh -- docker run -i --rm image:0.2.0",
     )
-    parser.add_argument("--name", required=True,
-                        help="cache key, normally the mcpServers entry name")
-    parser.add_argument("--refresh", action="store_true",
-                        help="spawn once, rewrite the cache and exit")
+    parser.add_argument("--name", required=True, help="cache key, normally the mcpServers entry name")
+    parser.add_argument("--refresh", action="store_true", help="spawn once, rewrite the cache and exit")
     if "--" in argv:
         split = argv.index("--")
-        head, cmd = argv[:split], argv[split + 1:]
+        head, cmd = argv[:split], argv[split + 1 :]
     else:
         head, cmd = argv, []
     args = parser.parse_args(head)
@@ -705,14 +732,18 @@ def parse_args(argv):
     return args
 
 
-def main(argv) -> int:
+def main(argv: list[str]) -> int:
     args = parse_args(argv)
     shim = Shim(args.name, args.argv)
     if args.refresh:
         return shim.refresh()
-    for sig in (signal.SIGTERM, signal.SIGHUP):
+
+    def _on_signal(_signum: int, _frame: FrameType | None) -> None:
         # shortcut: hard exit from the handler, so a stop never waits on a blocked stdin read
-        signal.signal(sig, lambda *_: shim.shutdown(0))
+        shim.shutdown(0)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _on_signal)
     shim.serve()
     return 0
 

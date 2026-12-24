@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import httpx
 
+from ...types import JsonObject, JsonValue
 from .config import WoodpeckerConfig
 
 
@@ -13,12 +14,12 @@ class WoodpeckerClient:
             timeout=30.0,
         )
 
-    def get(self, path: str, params: dict | None = None) -> object:
+    def get(self, path: str, params: JsonObject | None = None) -> JsonValue:
         resp = self._http.get(path, params={k: v for k, v in (params or {}).items() if v is not None})
         resp.raise_for_status()
         return resp.json() if resp.content else None
 
-    def post(self, path: str, json_body: dict | None = None) -> object:
+    def post(self, path: str, json_body: JsonObject | None = None) -> JsonValue:
         resp = self._http.post(path, json=json_body or {})
         resp.raise_for_status()
         return resp.json() if resp.content else None
