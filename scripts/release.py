@@ -35,14 +35,14 @@ README = "README.md"
 SKILL = "skills/storyboard-video/SKILL.md"
 
 IMAGE_REPO = "harbor.bzd.gg/bzd/llm-toolbox"
-IMAGE_TARGETS = ("slim", "media")
+IMAGE_TARGETS = ("slim", "whatsapp", "audio", "media")
 FORGEJO_PYPI = "https://git.bzd.gg/api/packages/BZD/pypi"
 PYPI_NAME = "llm-toolbox"
 
 VERSION_RE = re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"', re.M)
 JSON_VERSION = re.compile(r'^(  "version": ")[^"]+(")', re.M)
 VERSION_CELL = re.compile(r"`\d+\.\d+\.\d+`")
-TAGGED_VERSION = re.compile(r"(?<![\w.-])(slim|media)-\d+\.\d+\.\d+")
+TAGGED_VERSION = re.compile(r"(?<![\w.-])(slim|whatsapp|audio|media)-\d+\.\d+\.\d+")
 
 
 def current_version(root: Path = ROOT) -> str:
@@ -82,7 +82,7 @@ def readme_versions(text: str, version: str) -> str:
 
 
 def build_tags(text: str, version: str) -> str:
-    """Keep the versioned buildx tags (slim-X.Y.Z / media-X.Y.Z) in sync."""
+    """Keep the versioned buildx tags (slim/whatsapp/audio/media-X.Y.Z) in sync."""
     return TAGGED_VERSION.sub(lambda m: f"{m[1]}-{version}", text)
 
 

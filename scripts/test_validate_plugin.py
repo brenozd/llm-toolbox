@@ -144,6 +144,15 @@ class ReferencesTest(unittest.TestCase):
             messages,
         )
 
+    def test_whatsapp_and_audio_entries_use_their_targets(self):
+        wa = ["run", "-i", "--rm", f"{IMAGE_REPO}:whatsapp", "mcp", "start", "whatsapp"]
+        au = ["run", "-i", "--rm", f"{IMAGE_REPO}:audio", "mcp", "start", "audio-transcribe"]
+        messages = self.check(
+            {"whatsapp": self.wrap("whatsapp", wa), "audio-transcribe": self.wrap("audio-transcribe", au)},
+            doc_names=("whatsapp", "audio-transcribe"),
+        )
+        self.assertEqual(self.failures(messages), [])
+
     def test_slim_entry_for_non_storyboard_server_passes(self):
         args = ["run", "-i", "--rm", "-v", "${HOME}/x.json:/config/config.json:ro",
                 f"{IMAGE_REPO}:slim", "mcp", "start", "vikunja"]
@@ -176,12 +185,15 @@ class ReferencesTest(unittest.TestCase):
     def test_old_image_repository_fails(self):
         args = replace_image(BASE_ARGS, "harbor.bzd.gg/bzd/other-mcp:0.2.0")
         messages = self.check({"storyboard-video": args})
-        self.assertTrue(any("harbor.bzd.gg/bzd/llm-toolbox:slim|media" in m and "✗" in m for m in messages), messages)
+        self.assertTrue(any("harbor.bzd.gg/bzd/llm-toolbox:slim|whatsapp|audio|media" in m and "✗" in m for m in messages), messages)
 
     def test_wrong_target_fails(self):
         args = replace_image(BASE_ARGS, f"{IMAGE_REPO}:slim")
         messages = self.check({"storyboard-video": args})
         self.assertTrue(any("must use the media target" in m and "✗" in m for m in messages), messages)
+        wa = ["run", "-i", "--rm", f"{IMAGE_REPO}:slim", "mcp", "start", "whatsapp"]
+        messages = self.check({"whatsapp": self.wrap("whatsapp", wa)}, doc_names=("whatsapp",))
+        self.assertTrue(any("must use the whatsapp target" in m and "✗" in m for m in messages), messages)
 
     def test_container_command_must_start_the_entry_server(self):
         args = list(BASE_ARGS)
@@ -360,6 +372,8 @@ class ReleaseBumpTest(unittest.TestCase):
         self.assertIn('"version": "9.9.9"', files["package.json"])
         self.assertIn("`9.9.9`", files["README.md"])
         self.assertIn("slim-9.9.9", files[".woodpecker/build.yaml"])
+        self.assertIn("whatsapp-9.9.9", files[".woodpecker/build.yaml"])
+        self.assertIn("audio-9.9.9", files[".woodpecker/build.yaml"])
         self.assertIn("media-9.9.9", files[".woodpecker/build.yaml"])
         self.assertIn('requires-mcp: "llm-toolbox 9.9"', files["skills/storyboard-video/SKILL.md"])
         self.assertIn('version: "9.9.9"', files["skills/storyboard-video/SKILL.md"])
@@ -373,9 +387,12 @@ class ReleaseBumpTest(unittest.TestCase):
         self.assertEqual(self.mod.readme_versions(other, "1.2.3"), other)
 
     def test_build_tags_rewrite_only_versioned_tags(self):
-        text = 'tags: [slim, "slim-0.1.0", "media-0.1.0"]\n'
+        text = 'tags: [slim, "slim-0.1.0", "whatsapp-0.1.0", "audio-0.1.0", "media-0.1.0"]\n'
         fixed = self.mod.build_tags(text, "2.0.0")
-        self.assertEqual(fixed, 'tags: [slim, "slim-2.0.0", "media-2.0.0"]\n')
+        self.assertEqual(
+            fixed,
+            'tags: [slim, "slim-2.0.0", "whatsapp-2.0.0", "audio-2.0.0", "media-2.0.0"]\n',
+        )
 
 
 if __name__ == "__main__":

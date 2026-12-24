@@ -85,7 +85,7 @@
         "${HOME}:${HOME}:ro",
         "-v",
         "${HOME}/.cache/huggingface:/root/.cache/huggingface",
-        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "harbor.bzd.gg/bzd/llm-toolbox:audio",
         "mcp",
         "start",
         "audio-transcribe"
@@ -139,7 +139,7 @@
         "${HOME}/.config/llm-toolbox/whatsapp-downloads:${HOME}/.config/llm-toolbox/whatsapp-downloads",
         "--group-add",
         "1000",
-        "harbor.bzd.gg/bzd/llm-toolbox:slim",
+        "harbor.bzd.gg/bzd/llm-toolbox:whatsapp",
         "mcp",
         "start",
         "whatsapp"
