@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-24
+
+### Changed
+- **Breaking:** the single heavy image is split into four buildx targets in
+  `harbor.bzd.gg/bzd/llm-toolbox`: `slim` (vikunja, woodpecker, actual-budget, document-ocr,
+  304 MB, was 633 MB), `whatsapp` (355 MB), `audio` (400 MB) and `media` (storyboard-video only,
+  1.39 GB, was 1.89 GB). Servers that previously ran from `media` (whatsapp, audio-transcribe) must
+  use the `whatsapp` and `audio` tags. `pi-mcp.json` and the Claude plugin already point to them.
+- `llm-toolbox mcp start <name>` exits 1 with a clear message when the image lacks that
+  server's extra; `mcp list` and `doctor` show `extra=<name>:yes|no`.
+- Idle RSS per server is 51-90 MiB (see `docs/MEASUREMENTS.md`).
+
+### Fixed
+- CI: gates run with `uv run --no-sync` (no parallel `.venv` races), install `libmagic1` and
+  `ffmpeg` for tests, and the sdist is whitelisted so CI workspace dirs are not packaged.
+
 ### Added
 - Package scaffold under `src/llm_toolbox/` (`hatchling`, Python `>=3.14`, version sourced from
   `src/llm_toolbox/__init__.py`) with the `llm-toolbox` CLI entry point: `mcp list`,

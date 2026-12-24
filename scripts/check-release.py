@@ -5,7 +5,7 @@ Optional: stdlib only, needs network + anonymous pull on the registry, and is
 deliberately NOT wired into CI (CI cannot see the registry after it pushes).
 
     scripts/check-release.py                    # harbor.bzd.gg/bzd/llm-toolbox:media
-    scripts/check-release.py --tag slim-2.9.0
+    scripts/check-release.py --tag slim-3.0.0
     scripts/check-release.py --self-test        # offline: unit-tests the comparison logic
 
 Two checks, both regressions seen on 2026-10 (`harbor.bzd.gg` was 4 commits

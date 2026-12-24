@@ -2,8 +2,8 @@
 name: storyboard-video
 description: "Turn the current repo (web app, CLI or GUI) into a short promo video from real captures, with every claim tied to file:line. Needs the storyboard-video MCP (storyboard-video-exec for CLI/GUI). Use for: \"make a promo video\", \"demo video of this project\", \"vídeo promocional\", /storyboard-video."
 metadata:
-  version: "2.9.0"
-  requires-mcp: "llm-toolbox 2.9"
+  version: "3.0.0"
+  requires-mcp: "llm-toolbox 3.0"
 ---
 
 # storyboard-video
