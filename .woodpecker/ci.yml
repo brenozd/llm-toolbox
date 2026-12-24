@@ -40,7 +40,7 @@ steps:
     commands:
       - *uv-path
       # Pure tests only: no subprocesses, no network, no Docker.
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends libmagic1 >/dev/null
+      - apt-get update -qq && apt-get install -y -qq --no-install-recommends libmagic1 ffmpeg >/dev/null
       - uv run --no-sync pytest -q -m 'not integration and not live'
 
   test-integration:
