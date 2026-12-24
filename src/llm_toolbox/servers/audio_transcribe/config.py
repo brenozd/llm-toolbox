@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+DEFAULT_REPO = "handy-computer/parakeet-tdt-0.6b-v3-gguf"
+DEFAULT_FILENAME = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
+
 
 @dataclass(frozen=True)
 class Config:
@@ -15,6 +18,6 @@ def load_config() -> Config:
     # real time on CPU, vs 0.049 and 1.1x for whisper large-v3-turbo. Any GGUF repo supported by
     # transcribe-cpp works here.
     return Config(
-        repo=os.environ.get("ASR_MODEL_REPO", "handy-computer/parakeet-tdt-0.6b-v3-gguf"),
-        filename=os.environ.get("ASR_MODEL_FILE", "parakeet-tdt-0.6b-v3-Q8_0.gguf"),
+        repo=os.environ.get("ASR_MODEL_REPO", DEFAULT_REPO),
+        filename=os.environ.get("ASR_MODEL_FILE", DEFAULT_FILENAME),
     )
