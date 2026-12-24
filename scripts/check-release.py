@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Assert that a published storyboard-video-mcp tag is the image this repo builds.
+"""Assert that a published llm-toolbox tag is the image this repo builds.
 
 Optional: stdlib only, needs network + anonymous pull on the registry, and is
 deliberately NOT wired into CI (CI cannot see the registry after it pushes).
 
-    scripts/check-release.py                 # harbor.bzd.gg/bzd/storyboard-video-mcp:latest
-    scripts/check-release.py --tag sha-abc123
-    scripts/check-release.py --self-test     # offline: unit-tests the comparison logic
+    scripts/check-release.py                    # harbor.bzd.gg/bzd/llm-toolbox:media
+    scripts/check-release.py --tag slim-2.9.0
+    scripts/check-release.py --self-test        # offline: unit-tests the comparison logic
 
 Two checks, both regressions seen on 2026-10 (`harbor.bzd.gg` was 4 commits
 behind because the build step's path filter never matched):
   1. the tag is a single `linux/amd64` manifest, not a multi-arch index
      (`.woodpecker/build.yaml` builds `platforms: linux/amd64` only);
-  2. every `ENV` in `servers/storyboard-video/Dockerfile` (with `$VAR` expanded the
-     way the build expands it) has the same value in the published image config.
+  2. every `ENV` in the matching stage of `docker/Dockerfile` (with `$VAR`
+     expanded the way the build expands it) has the same value in the published
+     image config.
 Extra image Env entries are reported, not failed: they come from the base image
-(python:3.12-slim adds PATH/LANG/PYTHON_VERSION/...), so they cannot be checked
+(python:3.14-slim adds PATH/LANG/PYTHON_VERSION/...), so they cannot be checked
 without pinning the base image.
 Exit: 0 = published tag matches, 1 = mismatch or error (message says which).
 """
@@ -32,11 +33,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-IMAGE = "harbor.bzd.gg/bzd/storyboard-video-mcp"
-TAG = "latest"
+IMAGE = "harbor.bzd.gg/bzd/llm-toolbox"
+TAG = "media"
 PLATFORM = "linux/amd64"
 ROOT = Path(__file__).resolve().parent.parent
-DOCKERFILE = ROOT / "servers/storyboard-video/Dockerfile"
+DOCKERFILE = ROOT / "docker/Dockerfile"
 
 MANIFEST_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
@@ -52,16 +53,54 @@ VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 # ---------------------------------------------------------------- comparison logic
 
 
-def dockerfile_env(text: str) -> dict[str, str]:
+def _stage_lines(logical: str, target: str) -> list[str]:
+    """Lines of the named Dockerfile stage plus any internal stages it inherits from."""
+    stages: list[dict[str, object]] = []
+    current: dict[str, object] | None = None
+    for line in logical.splitlines():
+        s = line.strip()
+        if s.upper().startswith("FROM "):
+            parts = s.split()
+            name = parts[-1] if len(parts) >= 3 and parts[-2].upper() == "AS" else None
+            base = parts[1] if len(parts) > 1 else ""
+            current = {"name": name, "base": base, "lines": []}
+            stages.append(current)
+        elif current is not None:
+            cast_lines = current["lines"]
+            assert isinstance(cast_lines, list)
+            cast_lines.append(line)
+    by_name = {str(s["name"]): s for s in stages if s.get("name")}
+    if target not in by_name:
+        return []
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def gather(name: str) -> None:
+        if name in seen or name not in by_name:
+            return
+        seen.add(name)
+        stage = by_name[name]
+        base = str(stage["base"])
+        if base in by_name:
+            gather(base)
+        ordered.extend(str(line) for line in stage["lines"])  # type: ignore[union-attr]
+
+    gather(target)
+    return ordered
+
+
+def dockerfile_env(text: str, target: str | None = None) -> dict[str, str]:
     """ENV instructions of a Dockerfile in build order, `$VAR` expanded from earlier ENVs.
 
     Handles `ENV K=V K2=V2`, `ENV K V` (legacy) and backslash continuations. A
     `$VAR` that is not set by a previous ENV is left literal (a base-image var),
     so a mismatch on it is reported instead of silently comparing against ''.
+    When ``target`` names a stage, only that stage and its internal ancestors are read.
     """
     env: dict[str, str] = {}
     logical = re.sub(r"\\\r?\n", " ", text)
-    for line in logical.splitlines():
+    lines = _stage_lines(logical, target) if target is not None else logical.splitlines()
+    for line in lines:
         s = line.strip()
         if not s.upper().startswith("ENV "):
             continue
@@ -181,8 +220,9 @@ def check_release(image: str, tag: str, dockerfile: Path, timeout: int) -> int:
     if not repo:
         print(f"✗ --image needs a registry host: {image!r}", file=sys.stderr)
         return 1
-    expected = dockerfile_env(dockerfile.read_text())
-    print(f"checking {image}:{tag} against {dockerfile}")
+    target = next((t for t in ("slim", "media") if tag == t or tag.startswith(t + "-")), "media")
+    expected = dockerfile_env(dockerfile.read_text(), target)
+    print(f"checking {image}:{tag} against {dockerfile} ({target} target)")
     try:
         manifest = _json(f"https://{host}/v2/{repo}/manifests/{tag}", ACCEPT, repo, timeout)
         errors, notes = manifest_problems(manifest)
@@ -264,10 +304,12 @@ def self_test() -> int:
     check("missing amd64", manifest_problems({"manifests": [{"digest": "x", "platform": {"os": "linux", "architecture": "arm64"}}]})[0][0],
           "index has no linux/amd64 entry")
 
-    real = dockerfile_env(DOCKERFILE.read_text())
-    check("real Dockerfile TTS", real.get("STORYBOARD_TTS_BIN"), "/opt/pocket-tts/pocket-tts")
-    check("real Dockerfile playwright", real.get("PLAYWRIGHT_BROWSERS_PATH"), "/ms-playwright")
-    check("real Dockerfile no stale ENV", "STORYBOARD_CHROMIUM" in real, False)
+    media = dockerfile_env(DOCKERFILE.read_text(), "media")
+    slim = dockerfile_env(DOCKERFILE.read_text(), "slim")
+    check("real Dockerfile TTS", media.get("STORYBOARD_TTS_BIN"), "/opt/pocket-tts/pocket-tts")
+    check("real Dockerfile playwright", media.get("PLAYWRIGHT_BROWSERS_PATH"), "/ms-playwright")
+    check("real Dockerfile no stale ENV", "STORYBOARD_CHROMIUM" in media, False)
+    check("slim has no media ENV", "STORYBOARD_TTS_BIN" in slim, False)
 
     for failure in failures:
         print(f"✗ self-test {failure}", file=sys.stderr)

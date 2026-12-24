@@ -89,8 +89,9 @@ def test_one_image_behind_both_entries():
     base, ex = _args("storyboard-video"), _args("storyboard-video-exec")
     assert base[0] == ex[0] == "run"
     assert "-i" in base and "--rm" in base, "stdio server, throwaway container"
-    assert base[-1] == ex[-1], "the entries must differ in flags only, not in image"
-    assert "storyboard-video-mcp" in base[-1], base[-1]
+    assert base[-4] == ex[-4], "the entries must differ in flags only, not in image"
+    assert base[-4] == "harbor.bzd.gg/bzd/llm-toolbox:media", base[-4]
+    assert base[-3:] == ["mcp", "start", "storyboard-video"], base[-3:]
 
 
 def test_repo_is_read_only_state_is_a_volume_music_is_read_only():

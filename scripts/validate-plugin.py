@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Validate plugin structure: SKILL.md frontmatter, JSON config, and disk references."""
+"""Validate plugin structure: SKILL.md frontmatter, JSON config, docker entries and docs."""
 
+from __future__ import annotations
+
+import collections
 import json
 import re
 import sys
@@ -15,79 +18,60 @@ EXEC_NETWORK = ("--network", "none")
 # the base has network (add-host) and the exec twin needs SETGID to drop privs.
 EXEC_ONLY_ARGS = (EXEC_FLAG, EXEC_NETWORK, ("--cap-add", "SETGID"))
 BASE_ONLY_ARGS = (("--add-host=host.docker.internal:host-gateway",),)
-# An entry may be wrapped in the lazy shim (scripts/lazy-mcp.py --name <key> -- docker run ...).
-# Everything after `--` is the real command; checks below run on that, not on the wrapper.
-SHIM_SUFFIX = "lazy-mcp.py"
-PLUGIN_ROOT_VARS = ("${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT")
+
+IMAGE_REPO = "harbor.bzd.gg/bzd/llm-toolbox"
+IMAGE_RE = re.compile(r"^harbor\.bzd\.gg/bzd/llm-toolbox:([A-Za-z0-9._-]+)$")
+TAG_RE = re.compile(r"^(slim|media)(?:-(\d+\.\d+\.\d+))?$")
+LAZY_COMMAND = "llm-toolbox"
+# storyboard-video is the only server shipped by the `media` target; the rest live in `slim`.
+MEDIA_SERVERS = ("storyboard-video",)
+PACKAGE_VERSION = re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"', re.M)
 
 
 def real_argv(entry: dict) -> list[str]:
     """The command line that actually runs: what follows `--` if present, else [command, *args]."""
     args = [str(a) for a in entry.get("args", [])]
     if "--" in args:
-        return args[args.index("--") + 1:]
+        return args[args.index("--") + 1 :]
     return [str(entry.get("command", "")), *args]
 
 
-def _shim_parts(entry: dict) -> tuple[list[str], list[str]] | None:
-    """(args before `--`, args after it) when the entry runs the lazy shim, else None."""
+def check_lazy_entry(name: str, entry: dict) -> list[str]:
+    """Validate the host lazy-wrapper form, if the entry uses one.
+
+    Accepted forms:
+      {"command": "llm-toolbox", "args": ["mcp", "start", <server>, "--lazy", "--", "docker", ...]}
+      {"command": "docker", "args": ["run", ...]}  (direct docker run)
+    """
+    base_name = name.removesuffix(EXEC_SUFFIX)
+    command = str(entry.get("command", ""))
     args = [str(a) for a in entry.get("args", [])]
-    tokens = [str(entry.get("command", "")), *args]
-    if not any(t.endswith(SHIM_SUFFIX) for t in tokens):
-        return None
-    if "--" not in args:
-        return args, []
-    return args[:args.index("--")], args[args.index("--") + 1:]
-
-
-def check_shim_entry(name: str, entry: dict, root: Path) -> list[str]:
-    """A shim entry must name the entry key, keep `--`, and point at a script that exists."""
-    parts = _shim_parts(entry)
-    if parts is None:
+    if command == "docker":
+        if "--" in args:
+            return [f"  ✗ MCP server '{name}' docker entry must not contain '--'"]
         return []
-    head, tail = parts
-    errors = []
-    if "--" not in [str(a) for a in entry.get("args", [])]:
-        errors.append(f"  ✗ MCP server '{name}' shim has no '--' before the command it wraps")
-    at = head.index("--name") if "--name" in head else None
-    given = head[at + 1] if at is not None and at + 1 < len(head) else None
-    if given != name:
-        errors.append(f"  ✗ MCP server '{name}' shim must pass '--name {name}' (got {given!r})")
+    if command != LAZY_COMMAND:
+        return [
+            f"  ✗ MCP server '{name}' runs unsupported command {command!r}; "
+            f"expected {LAZY_COMMAND!r} or 'docker'"
+        ]
+    if "--" not in args:
+        return [f"  ✗ MCP server '{name}' lazy wrapper has no '--' before the docker command"]
+    split = args.index("--")
+    head, tail = args[:split], args[split + 1 :]
+    errors: list[str] = []
+    expected_text = f"mcp start {base_name} --lazy"
+    expected = expected_text.split()
+    if head != expected:
+        errors.append(
+            f"  ✗ MCP server '{name}' lazy wrapper must be '{expected_text}' (got {' '.join(head)!r})"
+        )
     if not tail:
-        errors.append(f"  ✗ MCP server '{name}' shim has nothing after '--' to run")
-    tokens = [str(entry.get("command", "")), *[str(a) for a in entry.get("args", [])]]
-    script = next(t for t in tokens if t.endswith(SHIM_SUFFIX))
-    for var in PLUGIN_ROOT_VARS:
-        script = script.replace(var, str(root))
-    path = Path(script)
-    if not path.is_absolute():
-        path = root / path
-    if not path.is_file():
-        errors.append(f"  ✗ MCP server '{name}' shim script '{path}' not found")
+        errors.append(f"  ✗ MCP server '{name}' lazy wrapper has nothing after '--' to run")
+    elif tail[:2] != ["docker", "run"]:
+        errors.append(f"  ✗ MCP server '{name}' lazy wrapper must run docker run after '--'")
     if not errors:
-        errors.append(f"  ✓ MCP server '{name}' runs the lazy shim with '--name {name}'")
-    return errors
-
-
-def check_readme(root: Path, plugin_data: dict) -> list[str]:
-    """README.md must link every shipped server (`servers/<key>`) and every skill (`skills/<dir>`)."""
-    readme = root / "README.md"
-    if not readme.is_file():
-        return [f"  ✗ README.md not found at {readme}"]
-    text = readme.read_text()
-    errors = []
-    keys = plugin_data.get("mcpServers", {})
-    names = sorted({n.removesuffix(EXEC_SUFFIX) for n in keys})
-    for name in names:
-        if not re.search(rf"servers/{re.escape(name)}(?![\w-])", text):
-            errors.append(f"  ✗ README.md does not link 'servers/{name}'")
-    skills = sorted(p.name for p in (root / "skills").iterdir() if p.is_dir()) \
-        if (root / "skills").is_dir() else []
-    for name in skills:
-        if not re.search(rf"skills/{re.escape(name)}(?![\w-])", text):
-            errors.append(f"  ✗ README.md does not link 'skills/{name}'")
-    if not errors:
-        errors.append(f"  ✓ README.md lists all {len(names)} servers and {len(skills)} skills")
+        errors.append(f"  ✓ MCP server '{name}' runs the lazy shim with 'mcp start {base_name} --lazy'")
     return errors
 
 
@@ -100,33 +84,40 @@ def _strip_arg(tokens: list[str], arg: tuple[str, ...]) -> list[str] | None:
     """Drop one occurrence of `arg` from `tokens`; None if absent."""
     n = len(arg)
     for i in range(len(tokens) - n + 1):
-        if tuple(tokens[i:i + n]) == arg:
-            return tokens[:i] + tokens[i + n:]
+        if tuple(tokens[i : i + n]) == arg:
+            return tokens[:i] + tokens[i + n :]
     joined = "=".join(arg)
     if joined in tokens:
         i = tokens.index(joined)
-        return tokens[:i] + tokens[i + 1:]
+        return tokens[:i] + tokens[i + 1 :]
     return None
 
 
-def _check_exec_twin(name: str, base_name: str, base_declared: bool,
-                     exec_args: list[str], base_args: list[str]) -> list[str]:
+def _check_exec_twin(
+    name: str,
+    base_name: str,
+    base_declared: bool,
+    exec_argv: list[str],
+    base_argv: list[str],
+    exec_options: list[str],
+    base_options: list[str],
+    exec_image: str,
+    base_image: str,
+) -> list[str]:
     """Check the invariant: same image, STORYBOARD_ALLOW_EXEC=1 and --network none."""
     errors = []
     if not base_declared:
         errors.append(f"  ✗ MCP server '{name}' has no base entry '{base_name}'")
-    if not _has_arg(exec_args, EXEC_FLAG):
+    if not _has_arg(exec_options, EXEC_FLAG):
         errors.append(f"  ✗ MCP server '{name}' missing '-e STORYBOARD_ALLOW_EXEC=1'")
-    if not _has_arg(exec_args, EXEC_NETWORK):
+    if not _has_arg(exec_options, EXEC_NETWORK):
         errors.append(f"  ✗ MCP server '{name}' missing '--network none'")
-
-    exec_image = exec_args[-1] if exec_args else None
-    base_image = base_args[-1] if base_args else None
     if exec_image != base_image:
-        errors.append(f"  ✗ MCP server '{name}' image '{exec_image}' != "
-                      f"'{base_name}' image '{base_image}'")
+        errors.append(
+            f"  ✗ MCP server '{name}' image '{exec_image}' != '{base_name}' image '{base_image}'"
+        )
 
-    exec_rest, base_rest = list(exec_args), list(base_args)
+    exec_rest, base_rest = list(exec_options), list(base_options)
     for arg in EXEC_ONLY_ARGS:
         stripped = _strip_arg(exec_rest, arg)
         if stripped is not None:
@@ -135,15 +126,46 @@ def _check_exec_twin(name: str, base_name: str, base_declared: bool,
         stripped = _strip_arg(base_rest, arg)
         if stripped is not None:
             base_rest = stripped
-    extra = [a for a in exec_rest if a not in base_rest]
-    missing = [a for a in base_rest if a not in exec_rest]
+    exec_counts, base_counts = collections.Counter(exec_rest), collections.Counter(base_rest)
+    extra = list((exec_counts - base_counts).elements())
+    missing = list((base_counts - exec_counts).elements())
     if extra or missing:
-        errors.append(f"  ✗ MCP server '{name}' args drift from '{base_name}': "
-                      f"extra={extra} missing={missing}")
-
+        errors.append(f"  ✗ MCP server '{name}' args drift from '{base_name}': extra={extra} missing={missing}")
     if not errors:
         errors.append(f"  ✓ MCP server '{name}' is '{base_name}' + STORYBOARD_ALLOW_EXEC=1, no network")
     return errors
+
+
+def check_docker_entry(name: str, entry: dict) -> tuple[list[str], list[str] | None, str | None]:
+    """Validate a real docker argv and return (errors, options, image)."""
+    argv = real_argv(entry)
+    base_name = name.removesuffix(EXEC_SUFFIX)
+    errors: list[str] = []
+    if argv[:2] != ["docker", "run"]:
+        return [f"  ✗ MCP server '{name}' must run a docker command (got {argv[:2]})"], None, None
+    image_index = next((i for i, token in enumerate(argv) if IMAGE_RE.match(token)), None)
+    if image_index is None:
+        return [f"  ✗ MCP server '{name}' must use {IMAGE_REPO}:slim|media"], None, None
+    image = argv[image_index]
+    tag = image.split(":", 1)[1]
+    match = TAG_RE.match(tag)
+    if match is None:
+        errors.append(f"  ✗ MCP server '{name}' image tag {tag!r} must be slim|media optionally -X.Y.Z")
+    else:
+        target = match[1]
+        expected = "media" if base_name in MEDIA_SERVERS else "slim"
+        if target != expected:
+            errors.append(f"  ✗ MCP server '{name}' must use the {expected} target (got {tag})")
+    command = argv[image_index + 1 :]
+    expected_command = ["mcp", "start", base_name]
+    if command != expected_command:
+        errors.append(
+            f"  ✗ MCP server '{name}' container command must be {expected_command!r} (got {command!r})"
+        )
+    options = argv[2:image_index]
+    if not name.endswith(EXEC_SUFFIX) and any("STORYBOARD_ALLOW_EXEC" in a for a in options):
+        errors.append(f"  ✗ MCP server '{name}' must not set STORYBOARD_ALLOW_EXEC")
+    return errors, options, image
 
 
 def check_yaml_frontmatter(md_path: Path, expected_name: str) -> list[str]:
@@ -151,138 +173,171 @@ def check_yaml_frontmatter(md_path: Path, expected_name: str) -> list[str]:
     errors = []
     try:
         content = md_path.read_text()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         return [f"  ✗ Cannot read: {e}"]
 
-    # Extract frontmatter (simple parser, no external deps)
-    lines = content.split('\n')
-    if not lines[0].startswith('---'):
+    lines = content.split("\n")
+    if not lines[0].startswith("---"):
         errors.append("  ✗ No frontmatter (missing opening ---)")
         return errors
 
     fm_end = None
     for i, line in enumerate(lines[1:], 1):
-        if line.startswith('---'):
+        if line.startswith("---"):
             fm_end = i
             break
-
     if fm_end is None:
         errors.append("  ✗ Frontmatter not closed (missing closing ---)")
         return errors
 
-    # Parse frontmatter for name and description
     fm_lines = lines[1:fm_end]
     found_name = None
     found_desc = False
-
     for line in fm_lines:
-        if line.startswith('name:'):
-            found_name = line.split('name:', 1)[1].strip()
-        elif line.startswith('description:'):
+        if line.startswith("name:"):
+            found_name = line.split("name:", 1)[1].strip()
+        elif line.startswith("description:"):
             found_desc = True
-
     if found_name is None:
         errors.append("  ✗ Missing 'name:' in frontmatter")
     elif found_name != expected_name:
         errors.append(f"  ✗ name '{found_name}' doesn't match dir '{expected_name}'")
-
     if not found_desc:
         errors.append("  ✗ Missing 'description:' in frontmatter")
-
     if not errors:
         errors.append("  ✓ Valid frontmatter")
-
     return errors
 
 
 def check_json_file(json_path: Path) -> list[str]:
     """Validate JSON syntax."""
-    errors = []
     try:
         json.loads(json_path.read_text())
-        errors.append("  ✓ Valid JSON")
+        return ["  ✓ Valid JSON"]
     except json.JSONDecodeError as e:
-        errors.append(f"  ✗ Invalid JSON: {e}")
-    except Exception as e:
-        errors.append(f"  ✗ Cannot read: {e}")
-    return errors
+        return [f"  ✗ Invalid JSON: {e}"]
+    except Exception as e:  # noqa: BLE001
+        return [f"  ✗ Cannot read: {e}"]
+
+
+def _package_version(root: Path) -> str | None:
+    path = root / "src" / "llm_toolbox" / "__init__.py"
+    if not path.is_file():
+        return None
+    match = PACKAGE_VERSION.search(path.read_text())
+    return match[1] if match else None
 
 
 def check_mcp_versions(root: Path, plugin_data: dict) -> list[str]:
-    """A skill's `metadata.requires-mcp: "<server> <major.minor>"` must match the server's
-    pyproject version, and every plugin.json entry for that image must pin exactly that version."""
-    errors = []
-    for md in sorted((root / "skills").glob("*/SKILL.md")):
-        m = re.search(r'^\s+requires-mcp:\s*"?([\w-]+) (\d+\.\d+)"?\s*$', md.read_text(), re.M)
-        if not m:
+    """A skill's `metadata.requires-mcp: "llm-toolbox <major.minor>"` must match the package version."""
+    del plugin_data  # image refs/targets are validated per entry; kept for API stability
+    errors: list[str] = []
+    version = _package_version(root)
+    skills_dir = root / "skills"
+    if not skills_dir.is_dir():
+        return errors
+    for md in sorted(skills_dir.glob("*/SKILL.md")):
+        match = re.search(r'^\s+requires-mcp:\s*"?([\w-]+) (\d+\.\d+)"?\s*$', md.read_text(), re.M)
+        if not match:
             continue
-        name, prefix = m.groups()
-        version = None
-        for pyproject in (root / "servers").glob("*/pyproject.toml"):
-            text = pyproject.read_text()
-            if re.search(rf'^name = "{re.escape(name)}"', text, re.M):
-                version = (re.search(r'^version = "([^"]+)"', text, re.M) or [None, None])[1]
+        name, prefix = match.groups()
         label = f"Skill '{md.parent.name}' requires {name} {prefix}"
         if version is None:
-            errors.append(f"  ✗ {label}: no server with that name/version in servers/*/pyproject.toml")
+            errors.append(f"  ✗ {label}: no package version in src/llm_toolbox/__init__.py")
+            continue
+        if name != "llm-toolbox":
+            errors.append(f"  ✗ {label}: the single package is 'llm-toolbox'")
             continue
         if not version.startswith(prefix + "."):
-            errors.append(f"  ✗ {label}, but the server is {version}")
-        # the image is the last element of the real command, shim wrapper or not
-        pins = [real_argv(e)[-1] for e in plugin_data.get("mcpServers", {}).values() if real_argv(e)]
-        pins = [p for p in pins if f"/{name}:" in p]
-        bad = [p for p in pins if p.rsplit(":", 1)[1] != version]
-        if not pins or bad:
-            errors.append(f"  ✗ plugin.json must pin {name}:{version} in every entry (found {pins or 'none'})")
-        elif version.startswith(prefix + "."):
-            errors.append(f"  ✓ {label} = {version}, pinned in plugin.json")
+            errors.append(f"  ✗ {label}, but the package is {version}")
+        else:
+            errors.append(f"  ✓ {label} = {version}")
+    return errors
+
+
+def check_readme(root: Path, plugin_data: dict) -> list[str]:
+    """README.md must link every shipped server (`docs/servers/<key>`) and every skill (`skills/<dir>`)."""
+    readme = root / "README.md"
+    if not readme.is_file():
+        return [f"  ✗ README.md not found at {readme}"]
+    text = readme.read_text()
+    errors: list[str] = []
+    keys = plugin_data.get("mcpServers", {})
+    names = sorted({n.removesuffix(EXEC_SUFFIX) for n in keys})
+    for name in names:
+        if not re.search(rf"docs/servers/{re.escape(name)}(?![\w-])", text):
+            errors.append(f"  ✗ README.md does not link 'docs/servers/{name}'")
+    skills = sorted(p.name for p in (root / "skills").iterdir() if p.is_dir()) if (root / "skills").is_dir() else []
+    for name in skills:
+        if not re.search(rf"skills/{re.escape(name)}(?![\w-])", text):
+            errors.append(f"  ✗ README.md does not link 'skills/{name}'")
+    if IMAGE_REPO not in text:
+        errors.append(f"  ✗ README.md does not name the image repo '{IMAGE_REPO}'")
+    if not errors:
+        errors.append(f"  ✓ README.md lists all {len(names)} servers and {len(skills)} skills")
     return errors
 
 
 def check_references(plugin_json: Path, marketplace_json: Path) -> list[str]:
     """Verify skills, servers, commands referenced in JSONs exist on disk."""
-    errors = []
+    del marketplace_json
+    errors: list[str] = []
     root = plugin_json.parent.parent
     skills_dir = root / "skills"
-    servers_dir = root / "servers"
-    commands_dir = root / "commands"
-
+    docs_dir = root / "docs" / "servers"
     try:
         plugin_data = json.loads(plugin_json.read_text())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         return [f"  ✗ Cannot parse plugin.json: {e}"]
 
-    # Check MCP servers
+    parsed: dict[str, tuple[list[str], str]] = {}
     mcp_servers = plugin_data.get("mcpServers", {})
     for server_name, entry in mcp_servers.items():
-        # the `-exec` entry runs the same image with STORYBOARD_ALLOW_EXEC=1: one directory, two entries
+        base_name = server_name.removesuffix(EXEC_SUFFIX)
         is_exec = server_name.endswith(EXEC_SUFFIX)
-        dir_name = server_name[:-len(EXEC_SUFFIX)] if is_exec else server_name
-        server_path = servers_dir / dir_name
-        if not server_path.is_dir():
-            errors.append(f"  ✗ MCP server '{server_name}' not found in servers/")
-        else:
+        doc_path = docs_dir / f"{base_name}.md"
+        if doc_path.is_file():
             errors.append(f"  ✓ MCP server '{server_name}' exists")
-        argv = real_argv(entry)  # the shim keeps the docker argv after `--`
-        errors.extend(check_shim_entry(server_name, entry, root))
+        else:
+            errors.append(f"  ✗ MCP server '{server_name}' not found in docs/servers/")
+        errors.extend(check_lazy_entry(server_name, entry))
+        docker_errors, options, image = check_docker_entry(server_name, entry)
+        errors.extend(docker_errors)
+        if options is not None and image is not None:
+            parsed[server_name] = (options, image)
         if is_exec:
-            errors.extend(_check_exec_twin(
-                server_name, dir_name, dir_name in mcp_servers,
-                argv, real_argv(mcp_servers.get(dir_name, {})),
-            ))
-        elif any("STORYBOARD_ALLOW_EXEC" in a for a in argv):
-            errors.append(f"  ✗ MCP server '{server_name}' must not set STORYBOARD_ALLOW_EXEC")
+            base_entry = mcp_servers.get(base_name)
+            base_declared = base_entry is not None
+            base_argv = real_argv(base_entry) if base_entry is not None else []
+            base_parsed = parsed.get(base_name)
+            if base_entry is not None and base_parsed is None:
+                # base entry failed parsing above; avoid a duplicate cascade
+                errors.append(f"  ✗ MCP server '{server_name}' base '{base_name}' is invalid")
+                continue
+            errors.extend(
+                _check_exec_twin(
+                    server_name,
+                    base_name,
+                    base_declared,
+                    real_argv(entry),
+                    base_argv,
+                    options or [],
+                    base_parsed[0] if base_parsed else [],
+                    image or "",
+                    base_parsed[1] if base_parsed else "",
+                )
+            )
 
     errors.extend(check_mcp_versions(root, plugin_data))
 
-    # Check referenced skills (from description parsing). Whole names only: 'security-review'
-    # must not be credited by the 'security-review-web-api' entry of the same description.
     desc = plugin_data.get("description", "")
-    for skill_name in ["deep-clean", "doc-audit", "guided-build", "icon-search", "image",
-                       "music-search", "pr-opener", "refactor", "screencapture",
-                       "security-review", "security-review-binary-c", "security-review-containers",
-                       "security-review-kubernetes", "security-review-web-api",
-                       "tech-blog-post"]:
+    for skill_name in [
+        "deep-clean", "doc-audit", "guided-build", "icon-search", "image",
+        "music-search", "pr-opener", "refactor", "screencapture",
+        "security-review", "security-review-binary-c", "security-review-containers",
+        "security-review-kubernetes", "security-review-web-api",
+        "tech-blog-post",
+    ]:
         if re.search(rf"(?<![\w-]){re.escape(skill_name)}(?![\w-])", desc):
             skill_path = skills_dir / skill_name
             if not skill_path.is_dir():
@@ -292,21 +347,16 @@ def check_references(plugin_json: Path, marketplace_json: Path) -> list[str]:
             else:
                 errors.append(f"  ✓ Skill '{skill_name}' exists with SKILL.md")
 
-    # Check all skills have SKILL.md
     if skills_dir.exists():
         for skill_dir in sorted(skills_dir.iterdir()):
-            if skill_dir.is_dir():
-                skill_md = skill_dir / "SKILL.md"
-                if not skill_md.exists():
-                    errors.append(f"  ✗ Skill '{skill_dir.name}' missing SKILL.md")
+            if skill_dir.is_dir() and not (skill_dir / "SKILL.md").exists():
+                errors.append(f"  ✗ Skill '{skill_dir.name}' missing SKILL.md")
 
-    # README documents everything this plugin ships (servers minus `-exec`, and every skill)
     errors.extend(check_readme(root, plugin_data))
-
     return errors
 
 
-def main():
+def main() -> None:
     """Run all validation checks."""
     root = Path(__file__).parent.parent
     skills_dir = root / "skills"
@@ -317,10 +367,8 @@ def main():
     print("PLUGIN VALIDATION")
     print("=" * 60)
 
-    all_errors = []
     has_failures = False
 
-    # 1. Validate SKILL.md files
     print("\n[SKILLS] Checking SKILL.md files...")
     if skills_dir.exists():
         for skill_dir in sorted(skills_dir.iterdir()):
@@ -328,48 +376,38 @@ def main():
                 skill_md = skill_dir / "SKILL.md"
                 print(f"\n  {skill_dir.name}/SKILL.md:")
                 if not skill_md.exists():
-                    print(f"    ✗ File not found")
+                    print("    ✗ File not found")
                     has_failures = True
                 else:
-                    errors = check_yaml_frontmatter(skill_md, skill_dir.name)
-                    for err in errors:
+                    for err in check_yaml_frontmatter(skill_md, skill_dir.name):
                         print(err)
                         if "✗" in err:
                             has_failures = True
-                    all_errors.extend(errors)
 
-    # 2. Validate JSON files
     print("\n[JSON] Checking plugin configuration...")
-    print(f"\n  plugin.json:")
-    plugin_errors = check_json_file(plugin_json)
-    for err in plugin_errors:
+    print("\n  plugin.json:")
+    for err in check_json_file(plugin_json):
+        print(err)
+        if "✗" in err:
+            has_failures = True
+    print("\n  marketplace.json:")
+    for err in check_json_file(marketplace_json):
         print(err)
         if "✗" in err:
             has_failures = True
 
-    print(f"\n  marketplace.json:")
-    marketplace_errors = check_json_file(marketplace_json)
-    for err in marketplace_errors:
-        print(err)
-        if "✗" in err:
-            has_failures = True
-
-    # 3. Check references (servers, skills, README)
     print("\n[REFERENCES] Checking disk and README references...")
-    ref_errors = check_references(plugin_json, marketplace_json)
-    for err in ref_errors:
+    for err in check_references(plugin_json, marketplace_json):
         print(err)
         if "✗" in err:
             has_failures = True
 
-    # Summary
     print("\n" + "=" * 60)
     if has_failures:
         print("RESULT: ✗ FAILURES FOUND")
         sys.exit(1)
-    else:
-        print("RESULT: ✓ ALL CHECKS PASSED")
-        sys.exit(0)
+    print("RESULT: ✓ ALL CHECKS PASSED")
+    sys.exit(0)
 
 
 if __name__ == "__main__":
