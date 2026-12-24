@@ -5,7 +5,11 @@ over stdio. One tool: `ocr_document(path, pages?, lang?, mode?)`.
 
 - PDF pages use their embedded text layer when it looks real (≥50 chars, ≥60%
   alphanumeric); otherwise the page is rendered at 200 dpi and read with
-  Tesseract (`por+eng` by default). Images always go through Tesseract.
+  Tesseract (`por+eng` by default). Images always go through OCR.
+- The default OCR backend is Tesseract. Set `DOCUMENT_OCR_BACKEND=rapidocr` to
+  use RapidOCR instead; it requires the `rapidocr` extra
+  (`pip install 'llm-toolbox[rapidocr]'`), is imported lazily, ignores `lang`,
+  runs ~11× slower and uses much more RAM (workers default to 1).
 - Each page returns `source` (`text_layer` or `ocr`), `mean_conf` (0–100),
   `low_conf_lines` and `warnings`. The whole result carries
   `content_is_untrusted: true`: the text comes from a third-party document, never
@@ -39,8 +43,12 @@ work as-is.
 | `DOCUMENT_OCR_MAX_PAGES` | `20` | pages per call |
 | `DOCUMENT_OCR_TIMEOUT_S` | `60` | per page |
 | `DOCUMENT_OCR_DPI` | `200` | PDF rasterization |
-| `DOCUMENT_OCR_WORKERS` | CPU count | pages OCRed in parallel (1 thread each) |
+| `DOCUMENT_OCR_WORKERS` | CPU count (1 for rapidocr) | pages OCRed in parallel (1 thread each) |
+| `DOCUMENT_OCR_BACKEND` | `tesseract` | `tesseract` or `rapidocr` (needs the `rapidocr` extra) |
+
+This server takes no JSON config file; `document-ocr.example.json` lists the
+default env values as an example.
 
 ## Tests
 
-`pip install -e '.[test]' && pytest` (the tests stub Tesseract).
+`uv run pytest -q tests/unit/servers/document_ocr` (the tests stub Tesseract and RapidOCR).
