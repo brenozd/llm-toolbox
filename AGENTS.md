@@ -8,7 +8,7 @@ containers. Per-server docs are in `docs/servers/`; code rules in `CODE_GUIDELIN
 The package migration has moved all seven servers (`actual-budget`, `woodpecker`, `vikunja`,
 `whatsapp`, `audio-transcribe`, `document-ocr`, `storyboard-video`) under
 `src/llm_toolbox/servers/` with their docs and example configs in `docs/servers/`; one
-`docker/Dockerfile` builds the `slim` and `media` targets. The package gates run in
+`docker/Dockerfile` builds the `slim`, `whatsapp`, `audio` and `media` targets. The package gates run in
 `.woodpecker/ci.yml`; the image build pipeline is in `.woodpecker/build.yaml`.
 
 ## Stack

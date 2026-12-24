@@ -215,6 +215,13 @@ def _start_command(args: argparse.Namespace, child: list[str]) -> int:
         return 2
     if args.lazy or args.refresh:
         return mcp_start.run_lazy(spec, refresh=args.refresh, child=child)
+    if not extra_installed(spec):
+        print(
+            f"llm-toolbox: cannot start {spec.name}: extra '{spec.extra}' is not installed"
+            " (use an image target that includes it, or install that extra)",
+            file=sys.stderr,
+        )
+        return 1
     try:
         return mcp_start.run_server(spec)
     except Exception as exc:  # noqa: BLE001 - CLI boundary: report and fail

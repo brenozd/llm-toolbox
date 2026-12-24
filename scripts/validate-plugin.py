@@ -21,10 +21,15 @@ BASE_ONLY_ARGS = (("--add-host=host.docker.internal:host-gateway",),)
 
 IMAGE_REPO = "harbor.bzd.gg/bzd/llm-toolbox"
 IMAGE_RE = re.compile(r"^harbor\.bzd\.gg/bzd/llm-toolbox:([A-Za-z0-9._-]+)$")
-TAG_RE = re.compile(r"^(slim|media)(?:-(\d+\.\d+\.\d+))?$")
+TAG_RE = re.compile(r"^(slim|whatsapp|audio|media)(?:-(\d+\.\d+\.\d+))?$")
+IMAGE_TARGETS = ("slim", "whatsapp", "audio", "media")
 LAZY_COMMAND = "llm-toolbox"
-# storyboard-video is the only server shipped by the `media` target; the rest live in `slim`.
-MEDIA_SERVERS = ("storyboard-video",)
+# Each server's extra lives in exactly one target; the light servers share `slim`.
+SERVER_TARGETS = {
+    "storyboard-video": "media",
+    "whatsapp": "whatsapp",
+    "audio-transcribe": "audio",
+}
 PACKAGE_VERSION = re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"', re.M)
 
 
@@ -145,15 +150,17 @@ def check_docker_entry(name: str, entry: dict) -> tuple[list[str], list[str] | N
         return [f"  ✗ MCP server '{name}' must run a docker command (got {argv[:2]})"], None, None
     image_index = next((i for i, token in enumerate(argv) if IMAGE_RE.match(token)), None)
     if image_index is None:
-        return [f"  ✗ MCP server '{name}' must use {IMAGE_REPO}:slim|media"], None, None
+        return [f"  ✗ MCP server '{name}' must use {IMAGE_REPO}:{'|'.join(IMAGE_TARGETS)}"], None, None
     image = argv[image_index]
     tag = image.split(":", 1)[1]
     match = TAG_RE.match(tag)
     if match is None:
-        errors.append(f"  ✗ MCP server '{name}' image tag {tag!r} must be slim|media optionally -X.Y.Z")
+        errors.append(
+            f"  ✗ MCP server '{name}' image tag {tag!r} must be {'|'.join(IMAGE_TARGETS)} optionally -X.Y.Z"
+        )
     else:
         target = match[1]
-        expected = "media" if base_name in MEDIA_SERVERS else "slim"
+        expected = SERVER_TARGETS.get(base_name, "slim")
         if target != expected:
             errors.append(f"  ✗ MCP server '{name}' must use the {expected} target (got {tag})")
     command = argv[image_index + 1 :]

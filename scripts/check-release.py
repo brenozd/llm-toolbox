@@ -35,6 +35,7 @@ from pathlib import Path
 
 IMAGE = "harbor.bzd.gg/bzd/llm-toolbox"
 TAG = "media"
+IMAGE_TARGETS = ("slim", "whatsapp", "audio", "media")
 PLATFORM = "linux/amd64"
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = ROOT / "docker/Dockerfile"
@@ -220,7 +221,7 @@ def check_release(image: str, tag: str, dockerfile: Path, timeout: int) -> int:
     if not repo:
         print(f"✗ --image needs a registry host: {image!r}", file=sys.stderr)
         return 1
-    target = next((t for t in ("slim", "media") if tag == t or tag.startswith(t + "-")), "media")
+    target = next((t for t in IMAGE_TARGETS if tag == t or tag.startswith(t + "-")), "media")
     expected = dockerfile_env(dockerfile.read_text(), target)
     print(f"checking {image}:{tag} against {dockerfile} ({target} target)")
     try:
@@ -306,10 +307,12 @@ def self_test() -> int:
 
     media = dockerfile_env(DOCKERFILE.read_text(), "media")
     slim = dockerfile_env(DOCKERFILE.read_text(), "slim")
+    whatsapp = dockerfile_env(DOCKERFILE.read_text(), "whatsapp")
     check("real Dockerfile TTS", media.get("STORYBOARD_TTS_BIN"), "/opt/pocket-tts/pocket-tts")
     check("real Dockerfile playwright", media.get("PLAYWRIGHT_BROWSERS_PATH"), "/ms-playwright")
     check("real Dockerfile no stale ENV", "STORYBOARD_CHROMIUM" in media, False)
     check("slim has no media ENV", "STORYBOARD_TTS_BIN" in slim, False)
+    check("whatsapp has no media ENV", "STORYBOARD_TTS_BIN" in whatsapp, False)
 
     for failure in failures:
         print(f"✗ self-test {failure}", file=sys.stderr)

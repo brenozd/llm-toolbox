@@ -6,14 +6,15 @@
   baseline (ruff `ALL`, mypy strict, pytest markers/coverage, pre-commit, CI gates), `woodpecker`
   and `vikunja` migrated with unit and integration tests, docs under `docs/servers/`.
 - All seven servers migrated into `src/llm_toolbox/servers/` with their tests and docs under
-  `tests/` and `docs/servers/`; one `docker/Dockerfile` builds the `slim` and `media` targets.
+  `tests/` and `docs/servers/`; one `docker/Dockerfile` builds the `slim`, `whatsapp`, `audio` and
+  `media` profile targets.
 
 ## Next
-- Publish `harbor.bzd.gg/bzd/llm-toolbox:slim|media` from CI and enable the Forgejo PyPI registry
+- Publish `harbor.bzd.gg/bzd/llm-toolbox:slim|whatsapp|audio|media` from CI and enable the Forgejo PyPI registry
   (`uv publish`); verify `uv tool`/`uvx`/`pipx` installs from git and from the index.
-- Run the measurement pass: image sizes are recorded (`slim` 633 MB, `media` 1.89 GB); idle RSS
-  per server and the host shim's RSS are TBD.
-- Build and publish `slim`/`media` for arm64; `neonize` runtime and `transcribe-cpp` aarch64
+- Run the measurement pass: image sizes are recorded (`slim` 304 MB, `whatsapp` 355 MB, `audio`
+  400 MB, `media` 1.39 GB); idle RSS per server and the host shim's RSS are in `docs/MEASUREMENTS.md`.
+- Build and publish the four targets for arm64; `neonize` runtime and `transcribe-cpp` aarch64
   wheels are untested.
 - Refresh the `docs/servers/*.md` Run/Image snippets that still show the old per-server images
   and example-config filenames.

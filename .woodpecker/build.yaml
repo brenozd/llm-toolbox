@@ -1,7 +1,9 @@
-# Unified llm-toolbox image: one repository, two buildx targets.
-#   slim  - every server except storyboard-video
-#   media - slim plus the media extra (Chromium, static ffmpeg, Pocket TTS and baked weights)
-# Both targets live in docker/Dockerfile; versions come from src/llm_toolbox/__init__.py.
+# Unified llm-toolbox image: one repository, four buildx targets.
+#   slim     - light servers: vikunja, woodpecker, actual-budget, document-ocr
+#   whatsapp - the whatsapp server
+#   audio    - the audio-transcribe server
+#   media    - the storyboard-video server (Chromium, static ffmpeg, Pocket TTS and baked weights)
+# All targets live in docker/Dockerfile; versions come from src/llm_toolbox/__init__.py.
 steps:
   - name: plugin-test
     image: python:3.14-slim
@@ -31,6 +33,48 @@ steps:
       platforms: linux/amd64
       provenance: false
       tags: [slim, "slim-2.9.0", "sha-${CI_COMMIT_SHA}"]
+    when:
+      - event: [push, manual]
+        branch: master
+        path:
+          include: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".woodpecker/**"]
+      - event: tag
+        ref: refs/tags/v*
+
+  - name: llm-toolbox-whatsapp
+    image: woodpeckerci/plugin-docker-buildx
+    settings:
+      registry: harbor.bzd.gg
+      username: { from_secret: harbor_registry_user }
+      password: { from_secret: harbor_registry_password }
+      repo: harbor.bzd.gg/bzd/llm-toolbox
+      dockerfile: docker/Dockerfile
+      context: .
+      target: whatsapp
+      platforms: linux/amd64
+      provenance: false
+      tags: [whatsapp, "whatsapp-2.9.0", "sha-${CI_COMMIT_SHA}"]
+    when:
+      - event: [push, manual]
+        branch: master
+        path:
+          include: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".woodpecker/**"]
+      - event: tag
+        ref: refs/tags/v*
+
+  - name: llm-toolbox-audio
+    image: woodpeckerci/plugin-docker-buildx
+    settings:
+      registry: harbor.bzd.gg
+      username: { from_secret: harbor_registry_user }
+      password: { from_secret: harbor_registry_password }
+      repo: harbor.bzd.gg/bzd/llm-toolbox
+      dockerfile: docker/Dockerfile
+      context: .
+      target: audio
+      platforms: linux/amd64
+      provenance: false
+      tags: [audio, "audio-2.9.0", "sha-${CI_COMMIT_SHA}"]
     when:
       - event: [push, manual]
         branch: master
